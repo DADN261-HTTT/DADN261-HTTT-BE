@@ -7,3 +7,6 @@ pydantic>=2.7
 pydantic-settings>=2.3
 tzdata>=2024.1
 aiomqtt
+APScheduler>=3.11,<4
+bcrypt>=5.1
+httpx>=0.29
