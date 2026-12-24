@@ -1,361 +1,431 @@
-# DADN-HTTT-HK261 – Backend hệ thống quản lý thiết bị IoT kho lạnh
+# Backend – Hệ thống kho lạnh IoT (DADN261)
 
-Kho mã nguồn backend và cơ sở dữ liệu của đồ án đa ngành: quản lý nhà kho, phòng kho, thiết bị IoT (qua Adafruit IO), dữ liệu cảm biến, lịch trình, rule, cảnh báo, nhật kí và tin nhắn nội bộ. Frontend nằm ở kho mã nguồn riêng.
+Backend viết bằng **FastAPI** (Python 3.12), đọc và ghi dữ liệu trên MySQL. Cấu trúc bảng do **Flyway** quản lý (thư mục `database/` ở gốc repo); backend không tạo hay sửa bảng.
 
-Trạng thái hiện tại: hạ tầng CSDL đã xong (MySQL 8.4 trong Docker, migration bằng Flyway, dữ liệu danh mục, dữ liệu mẫu, kiểm thử ràng buộc); Adafruit IO đã có đủ 7 feed và bộ lệnh REST mẫu cho firmware. Ngôn ngữ backend chưa chốt.
+README này mô tả các phần **đã hoàn thiện đến hết buổi demo 28/11/2026**. Phần tạm thời dùng riêng cho buổi demo (gửi dữ liệu giả, tự đánh dấu mất kết nối) đã được thay bằng phiên bản chính thức do thành viên khác hiện thực, nên không mô tả ở đây.
 
----
+## Đã hoàn thiện
 
-## 1. Cấu trúc thư mục
+| Nhiệm vụ | Nội dung | File |
+|---|---|---|
+| 8 | Thu nhận dữ liệu cảm biến từ Adafruit IO: MQTT tức thời, REST đọc bù, chống trùng, cập nhật lần hoạt động cuối | `iot_gateway.py`, `telemetry.py` |
+| 9 | Đẩy dữ liệu mới lên web qua WebSocket theo từng phòng, kiểm tra phạm vi truy cập; 8 ca kiểm thử tay đều đạt | `event_bus.py`, `realtime.py` |
+| 19 | API danh sách phòng, dashboard phòng 24 giờ, danh sách thiết bị, chi tiết thiết bị, lịch sử bản ghi có lọc thời gian | `storage_rooms.py`, `devices.py` |
+| – | Xác thực tạm thời qua `X-User-Id` và phạm vi phòng theo vai trò | `auth.py` |
+| – | Frontend (repo `fresh-food-storage-frontend`) đã nối toàn bộ API và WebSocket ở trên | – |
+
+Chưa có: đăng nhập JWT, lệnh điều khiển thiết bị, cảnh báo, đọc feed `phan-hoi`/`trang-thai`, báo cáo (mục "Hạn chế" và "Việc tiếp theo").
+
+## Cấu trúc
 
 ```
-DADN-HTTT-HK261/
-├── .github/                    # cấu hình GitHub
-├── backend/                    # mã nguồn backend (chưa chọn ngôn ngữ)
-├── database/
-│   ├── init/                   # chạy MỘT lần khi volume MySQL còn trống
-│   │   ├── 01-tao-db-test.sh   #   tạo CSDL <MYSQL_DATABASE>_test
-│   │   └── 02-tao-tai-khoan.sh #   tạo tài khoản migration, hạ quyền tài khoản app
-│   ├── migration/              # Flyway đọc thư mục này (nguồn chuẩn duy nhất của cấu trúc CSDL)
-│   │   ├── V1__khoi_tao_bang.sql
-│   │   ├── V2__rang_buoc_ngu_nghia.sql
-│   │   ├── V3__du_lieu_danh_muc.sql
-│   │   └── V4__ap_suat_va_chong_trung_ban_ghi.sql
-│   ├── dev-data/
-│   │   ├── du_lieu_mau.sql             # dữ liệu mẫu cho môi trường phát triển
-│   │   └── thiet_bi_that_phong_a1.sql  # thiết bị thật của bộ demo (gắn với feed Adafruit IO)
-│   └── tests/
-│       └── kiem_thu_rang_buoc.sql  # 67 ca kiểm thử CHECK, UNIQUE, khóa ngoại, trigger
-├── firmware/                   # mã firmware ESP32 / Yolo UNO (xem firmware/README.md)
-│   ├── README.md               #   cài REST Client, dùng adafruit.http, yêu cầu kết nối
-│   ├── adafruit.http           #   bộ lệnh REST API Adafruit IO đã lưu
-│   ├── .env.example            #   mẫu AIO_USERNAME, AIO_KEY cho adafruit.http
-│   └── secrets.example.h       #   mẫu WiFi + Adafruit cho mã firmware
-├── docs/                       # tài liệu đặc tả (ERD, RD, cấu hình thiết bị, quy trình)
-├── .env.example                # mẫu biến môi trường (KHÔNG chứa mật khẩu thật)
-├── .gitattributes              # quy định kiểu xuống dòng (file .sh phải là LF)
-├── .gitignore                  # bỏ qua .env và secrets.h
-├── docker-compose.yml
-└── README.md
+backend/
+├── app/
+│   ├── __init__.py
+│   ├── main.py            # tạo ứng dụng, CORS, gắn router, khởi động/dừng iot_gateway, endpoint sức khỏe
+│   ├── configuration.py   # đọc cấu hình từ .env
+│   ├── database.py        # kết nối MySQL, cấp phiên CSDL cho mỗi request
+│   ├── auth.py            # người dùng hiện tại, phạm vi phòng kho theo vai trò
+│   ├── storage_rooms.py   # danh sách phòng kho, dashboard phòng (bản ghi 24 giờ)
+│   ├── devices.py         # danh sách thiết bị theo phòng, chi tiết thiết bị, bản ghi của thiết bị
+│   ├── event_bus.py       # EventBus nội bộ (mẫu Observer)
+│   ├── telemetry.py       # lưu dữ liệu cảm biến, chống trùng, phát sự kiện "dữ liệu mới"
+│   ├── iot_gateway.py     # kết nối Adafruit IO: MQTT tức thời + REST đọc bù
+│   └── realtime.py        # WebSocket đẩy dữ liệu mới lên dashboard theo từng phòng
+├── dev_server.py          # chạy backend trên Windows/khi debug (xem mục "Chạy trên Windows")
+├── requirements.txt       # thư viện khi chạy
+├── requirements-dev.txt   # thêm pytest, ruff
+├── pyproject.toml         # cấu hình ruff
+├── .env.example           # mẫu cấu hình (commit)
+└── .env                   # cấu hình thật, có mật khẩu và khóa (KHÔNG commit)
 ```
 
----
+Luồng dữ liệu cảm biến:
 
-## 2. Yêu cầu
+```
+GHI (tác vụ nền, liên tục)
+  Bo ESP32 ─► Adafruit IO ─MQTT/REST đọc bù─► iot_gateway ─► telemetry ─► BangGhiDuLieu
+                                                                  │ lưu xong, có điểm mới
+                                                                  ▼
+                                             event_bus ("telemetry.created") ─► realtime ─WebSocket─► trình duyệt
+ĐỌC (khi người dùng mở màn hình)
+  Trình duyệt ─REST─► storage_rooms / devices ─► đọc BangGhiDuLieu, ThietBiIot...
+```
 
-| Công cụ | Ghi chú |
-| --- | --- |
-| Docker Desktop | Bật sẵn trước khi chạy mọi lệnh `docker compose` |
-| Git | Làm việc theo nhánh, không đẩy thẳng lên `main` |
-| VS Code | Khuyến nghị; kiểm tra file `.sh` đang dùng **LF** (góc dưới phải) |
-| MySQL Workbench 8.x | Tùy chọn, để xem dữ liệu. Cảnh báo "not supported" với MySQL 8.4 bỏ qua được |
-| Tài khoản Adafruit IO | Một tài khoản chung cho cả nhóm (mục 6) |
-| REST Client (extension VS Code) | Gửi thử các lệnh trong `firmware/adafruit.http` |
-| MQTT Explorer | Tùy chọn, để xem tin MQTT như backend sẽ nhận |
+CSDL là nguồn dữ liệu chuẩn: REST trả "toàn bộ đến hiện tại", WebSocket bổ sung "phần mới từ giờ trở đi". WebSocket không ghi gì vào CSDL.
 
-Không cần cài MySQL Server lên máy: MySQL chạy trong container.
+## Cài đặt và chạy
 
----
-
-## 3. Cài đặt lần đầu
-
-Mọi lệnh chạy ở **thư mục gốc dự án** (nơi có `docker-compose.yml` và `.env`).
-
-### 3.1. Tạo file `.env`
+Yêu cầu: MySQL trong Docker đang chạy và đã migrate (`docker compose run --rm flyway migrate`). Chạy các lệnh dưới đây trong thư mục `backend/`:
 
 ```powershell
-copy .env.example .env      # Windows PowerShell
-# cp .env.example .env      # macOS / Linux
+py -3.12 -m venv venv
+venv\Scripts\Activate.ps1
+pip install -r requirements-dev.txt
+copy .env.example .env          # rồi điền DB_PASSWORD, AIO_USERNAME, AIO_KEY
+uvicorn app.main:app --reload
 ```
 
-Điền mật khẩu vào `.env`. File này đã được `.gitignore` bỏ qua: không commit, không chụp màn hình gửi lên nhóm.
+Những lần sau chỉ cần: mở terminal ở thư mục `backend/`, chạy `.\venv\Scripts\activate` (đầu dòng lệnh có `(venv)`), rồi `uvicorn app.main:app --reload`. Lệnh `uvicorn` chỉ có trong venv, nên chạy ở thư mục khác hoặc chưa kích hoạt venv sẽ báo `uvicorn is not recognized`.
 
-| Biến | Ý nghĩa | Ví dụ |
-| --- | --- | --- |
-| `MYSQL_ROOT_PASSWORD` | Mật khẩu root, chỉ dùng để quản trị | (mật khẩu mạnh) |
-| `MYSQL_DATABASE` | Tên CSDL chính; CSDL test là `<tên>_test` | `DADN261` |
-| `MYSQL_USER` / `MYSQL_PASSWORD` | Tài khoản backend dùng khi chạy | `app` / (mật khẩu) |
-| `MYSQL_MIGRATION_USER` / `MYSQL_MIGRATION_PASSWORD` | Tài khoản Flyway dùng để đổi cấu trúc | `dadn_migration` / (mật khẩu) |
-| `MYSQL_PORT` | Cổng trên máy của bạn trỏ vào MySQL trong container | `3307` |
-| `AIO_USERNAME` / `AIO_KEY` | Tài khoản và khóa Adafruit IO (mục 6.1) | (tên tài khoản) / (khóa) |
-| `AIO_MQTT_HOST` / `AIO_MQTT_PORT` | Máy chủ MQTT của Adafruit IO | `io.adafruit.com` / `8883` |
-| `AIO_FEED_PHAN_HOI` / `AIO_FEED_TRANG_THAI` / `AIO_FEED_CANH_BAO` | Tên 3 feed dùng chung | `phan-hoi` / `trang-thai` / `canh-bao` |
+Thứ tự khi chạy cùng frontend: MySQL (`docker compose up -d mysql` ở gốc repo) → backend → frontend (`npm run dev` trong repo frontend).
 
-Ba mật khẩu nên khác nhau. Đổi mật khẩu hoặc tên CSDL sau khi đã khởi tạo thì phải dựng lại từ đầu (`docker compose down -v`, mục 11).
+- Tài liệu API tự sinh: http://127.0.0.1:8000/docs (không hiển thị WebSocket).
+- Kiểm tra code: `ruff check app --fix` và `ruff format app`.
+- Chỉ chạy **một worker** (không dùng `--workers`); nhiều worker sẽ nhận trùng tin MQTT.
+- Python **3.12 trở lên** (`dev_server.py` cần `asyncio.run(..., loop_factory=...)`).
 
-### 3.2. Khởi động MySQL và chạy migration
+### Chạy trên Windows
 
-```powershell
-docker compose up -d mysql
-docker compose ps                                   # chờ dadn-mysql ở trạng thái (healthy)
+`aiomqtt` cần vòng lặp sự kiện loại **Selector**, trong khi Windows mặc định dùng loại **Proactor**. Nếu thiếu, phần Adafruit báo `NotImplementedError` (`add_reader`/`add_writer`).
 
-docker compose run --rm flyway migrate              # CSDL chính: V1 → V4
-docker compose run --rm flyway "-url=jdbc:mysql://mysql:3306/DADN261_test?allowPublicKeyRetrieval=true" migrate
-docker compose run --rm flyway info                 # mọi phiên bản phải ở trạng thái Success
+- `uvicorn app.main:app --reload`: chạy được, vì uvicorn tự dùng Selector khi có `--reload`.
+- `python dev_server.py`: chạy được, file này tự tạo vòng lặp Selector. Không tự tải lại khi sửa code.
+- `uvicorn app.main:app` (không `--reload`): **lỗi** trên Windows.
+
+### Debug bằng VS Code
+
+File `.vscode/launch.json` ở gốc repo:
+
+```json
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Backend: FastAPI (uvicorn)",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/backend/dev_server.py",
+      "cwd": "${workspaceFolder}/backend",
+      "justMyCode": true,
+      "console": "integratedTerminal"
+    }
+  ]
+}
 ```
 
-Khi migrate lần đầu sẽ có 14 dòng `WARNING: DB: Trigger does not exist (1360)`: đó là ghi chú của các câu `DROP TRIGGER IF EXISTS` trong V2 trên CSDL trống, **không phải lỗi**.
+Chọn Python của `backend\venv` (`Ctrl+Shift+P` → **Python: Select Interpreter**), đặt điểm dừng, nhấn **F5**. Sau khi sửa code, khởi động lại phiên debug bằng `Ctrl+Shift+F5`.
 
-### 3.3. Nạp dữ liệu mẫu (CSDL chính, tài khoản `app`)
+## Cấu hình (`.env`)
 
-```powershell
-docker compose cp database/dev-data/du_lieu_mau.sql mysql:/tmp/du_lieu_mau.sql
-docker compose exec mysql sh -c 'mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" --default-character-set=utf8mb4 "$MYSQL_DATABASE" < /tmp/du_lieu_mau.sql'
+| Biến | Mặc định | Ý nghĩa |
+|---|---|---|
+| `DB_HOST` | `127.0.0.1` | Máy chạy MySQL |
+| `DB_PORT` | `3307` | Cổng MySQL (theo `docker-compose.yml`) |
+| `DB_NAME` | `DADN261` | Tên CSDL |
+| `DB_USER` | `app` | Tài khoản chỉ có quyền đọc/ghi dữ liệu |
+| `DB_PASSWORD` | – | Mật khẩu tài khoản `app` (`MYSQL_PASSWORD` ở `.env` gốc) |
+| `CORS_ORIGINS` | `http://localhost:5173` | Địa chỉ frontend được gọi API; nhiều địa chỉ phân cách bằng dấu phẩy |
+| `AIO_USERNAME` | – | Tên tài khoản Adafruit IO. Thiếu thì backend bỏ qua phần thu nhận dữ liệu |
+| `AIO_KEY` | – | Khóa Adafruit IO (**bí mật**, chỉ backend và firmware giữ) |
+| `AIO_MQTT_HOST` | `io.adafruit.com` | Máy chủ MQTT |
+| `AIO_MQTT_PORT` | `8883` | Cổng MQTT có mã hóa TLS |
+| `AIO_FEED_CANH_BAO` | `canh-bao` | Feed bật/tắt LED và còi tại chỗ |
+| `AIO_FEED_PHAN_HOI` | `phan-hoi` | Feed bo mạch xác nhận lệnh (nhiệm vụ 10) |
+| `AIO_FEED_TRANG_THAI` | `trang-thai` | Feed trạng thái bo mạch (nhiệm vụ 14.3) |
+
+## Các file trong `app/`
+
+- **`configuration.py`**: lớp `Configuration` (pydantic-settings) đọc `.env`. Biến `config` dùng chung cho các file khác.
+- **`database.py`**:
+  - `engine` giữ pool kết nối; `pool_pre_ping` giúp tự kết nối lại khi MySQL khởi động lại.
+  - `SessionLocal` tạo phiên. Endpoint dùng `get_session()` qua `Depends`; tác vụ nền (không có request) tự mở phiên bằng `SessionLocal()`.
+- **`auth.py`**:
+  - `get_current_user()`: xác định người gọi qua header `X-User-Id`. Trả 401 nếu người dùng không tồn tại, 403 nếu tài khoản bị khóa.
+  - `get_room_ids()`: các phòng kho người dùng được truy cập. Chủ doanh nghiệp thấy mọi phòng trong kho mình sở hữu; quản lý kho thấy các phòng mình phụ trách; nhân viên thấy các phòng được phân công.
+- **`storage_rooms.py`**:
+  - Endpoint danh sách phòng và dashboard phòng.
+  - `to_json_row()` chuyển dòng kết quả thành `dict` và gắn múi giờ UTC cho giá trị ngày giờ (dùng chung cho `devices.py`).
+  - Hằng số `DASHBOARD_HOURS = 24` (khung thời gian của dashboard) và `VALUE_RULE_CODES` (các rule có ngưỡng áp lên giá trị đo).
+- **`devices.py`**:
+  - `get_device()`: hàm tiện ích lấy một thiết bị trong phạm vi người dùng, không có hoặc ngoài phạm vi thì trả 404.
+  - `to_db_time()`: đổi thời điểm người dùng gửi lên về giờ UTC không kèm múi giờ (dạng CSDL lưu).
+  - Endpoint danh sách thiết bị theo phòng, chi tiết thiết bị, bản ghi của thiết bị.
+- **`event_bus.py`**: `subscribe(ten_su_kien, ham)` và `publish(ten_su_kien, du_lieu)`. Lỗi của một bộ nhận không làm hỏng luồng thu nhận.
+- **`telemetry.py`**:
+  - `get_sensor_feeds()`: các **cảm biến** (loại có `don_vi_do`) chưa ngừng sử dụng và có `feed_key`.
+  - `save_telemetry_point()`: `INSERT IGNORE` vào `BangGhiDuLieu`, cập nhật `thoi_gian_hoat_dong_lan_cuoi` và trạng thái `HOAT_DONG` của thiết bị, rồi phát sự kiện `telemetry.created` nếu là điểm mới.
+- **`iot_gateway.py`**: tác vụ nền chạy suốt thời gian backend hoạt động (xem mục "Thu nhận dữ liệu").
+- **`realtime.py`**: WebSocket theo từng phòng (xem mục "Dữ liệu thời gian thực").
+- **`main.py`**: tạo `app`, bật CORS, gắn router của `auth`, `storage_rooms`, `devices`, `realtime`; gọi `iot_gateway.start()`/`stop()` trong `lifespan`; khai báo `/api/health`.
+
+## Endpoint
+
+Mọi endpoint REST (trừ `/api/health`) cần header **`X-User-Id`**. Phòng hoặc thiết bị không tồn tại **hoặc ngoài phạm vi** người dùng đều trả **404**.
+
+| Endpoint | Mô tả |
+|---|---|
+| `GET /api/health` | Backend còn chạy và kết nối được CSDL; lỗi thì trả 503 |
+| `GET /api/users/me` | Người dùng hiện tại, vai trò, danh sách mã phòng trong phạm vi |
+| `GET /api/storage-rooms` | Các phòng trong phạm vi, kèm số thiết bị và số thiết bị đang hoạt động |
+| `GET /api/storage-rooms/{room_id}/readings` | **Dashboard phòng**: thông tin phòng, mỗi cảm biến kèm ngưỡng và bản ghi thô 24 giờ gần nhất |
+| `GET /api/storage-rooms/{room_id}/devices` | Danh sách thiết bị của phòng, thông tin ngắn gọn |
+| `GET /api/devices/{device_id}` | Chi tiết một thiết bị: thông tin đầy đủ, rule đang gán, bản ghi mới nhất |
+| `GET /api/devices/{device_id}/readings` | Bản ghi thô của một cảm biến, lọc theo khoảng thời gian |
+| `WS /api/ws/storage-rooms/{room_id}?user_id=` | Nhận dữ liệu mới của các thiết bị trong phòng (mục "Dữ liệu thời gian thực") |
+
+> **TẠM THỜI:** header `X-User-Id` và tham số `?user_id=` chỉ dùng khi phát triển, vì ai cũng có thể khai mã bất kỳ. Nhiệm vụ 6 thay bằng đăng nhập JWT: REST dùng `Authorization: Bearer <token>`, WebSocket dùng `?token=<JWT>` (nhiệm vụ 6.1).
+
+### `GET /api/storage-rooms`
+
+```json
+[{"ma_phong_kho": 1, "ten_phong_kho": "Phòng cấp đông A1", "ma_nha_kho": 1, "ten_nha_kho": "Kho lạnh số 1",
+  "so_luong_thiet_bi": 5, "so_luong_thiet_bi_dang_hoat_dong": 5}]
 ```
 
-Hoặc mở file trong Workbench bằng connection **app**, chọn CSDL `DADN261` rồi chạy cả file. Cuối file có bảng đếm số dòng của từng bảng. File chỉ chạy **một lần** trên CSDL vừa migrate; chạy lần hai sẽ báo trùng khóa.
+Không tính thiết bị đã ngừng sử dụng. `so_luong_thiet_bi_dang_hoat_dong` đếm thiết bị có trạng thái `HOAT_DONG`.
 
-Sau đó nạp thiết bị thật của bộ demo. **Trước khi chạy**, mở file và thay `@mac_bo_a1` bằng địa chỉ MAC thật của bo mạch (firmware in ra khi khởi động):
+### `GET /api/storage-rooms/{room_id}/readings`: dashboard phòng
 
-```powershell
-docker compose cp database/dev-data/thiet_bi_that_phong_a1.sql mysql:/tmp/thiet_bi_that.sql
-docker compose exec mysql sh -c 'mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" --default-character-set=utf8mb4 "$MYSQL_DATABASE" < /tmp/thiet_bi_that.sql'
+Khung thời gian **cố định 24 giờ gần nhất** (`DASHBOARD_HOURS`), không có tham số truy vấn. Chỉ gồm **cảm biến** (thiết bị có `don_vi_do`).
+
+```json
+{
+  "ma_phong_kho": 1, "ten_phong_kho": "Phòng cấp đông A1", "vi_tri_phong_kho": "Tầng trệt, dãy A",
+  "thong_tin_phong_kho": "...", "ma_nha_kho": 1, "ten_nha_kho": "Kho lạnh số 1",
+  "start": "2026-11-24T11:17:56+00:00", "end": "2026-11-25T11:17:56+00:00",
+  "thiet_bi": [
+    {
+      "ma_thiet_bi": 1, "ten_thiet_bi": "Nhiệt độ A1", "ten_phan_loai": "Cảm biến nhiệt độ", "don_vi_do": "°C",
+      "nguong": [{"ma_rule": 2, "ten_rule": "Nhiệt độ phòng mát", "gioi_han_tren": 5, "gioi_han_duoi": 0}],
+      "ban_ghi": [
+        {"thoi_gian_ghi": "2026-11-24T15:25:55+00:00", "gia_tri_thong_so": -19.6},
+        {"thoi_gian_ghi": "2026-11-24T15:43:40+00:00", "gia_tri_thong_so": -19.6}
+      ]
+    }
+  ]
+}
 ```
 
-### 3.4. Chạy kiểm thử ràng buộc (CSDL test, tài khoản migration)
+- `ban_ghi` xếp **cũ trước, mới sau** (đúng thứ tự vẽ biểu đồ). Giá trị hiện tại là **phần tử cuối**.
+- Cảm biến không gửi dữ liệu trong 24 giờ có `"ban_ghi": []`.
+- `nguong` chỉ gồm rule có ngưỡng áp lên giá trị đo (`CANH_BAO_NGOAI_KHOANG`, `BAT_KHI_VUOT_NGUONG_TREN`); `gioi_han_tren` hoặc `gioi_han_duoi` có thể là `null`.
+- Trạng thái, pin của thiết bị **không** có ở đây; lấy ở `/storage-rooms/{room_id}/devices`.
 
-```powershell
-docker compose cp database/tests/kiem_thu_rang_buoc.sql mysql:/tmp/kiem_thu.sql
-docker compose exec mysql sh -c 'mysql -u"$MYSQL_MIGRATION_USER" -p"$MYSQL_MIGRATION_PASSWORD" --default-character-set=utf8mb4 -t "${MYSQL_DATABASE}_test" < /tmp/kiem_thu.sql'
+### `GET /api/storage-rooms/{room_id}/devices`
+
+| Tham số | Mặc định | Ý nghĩa |
+|---|---|---|
+| `include_inactive` | `false` | `true` thì hiện cả thiết bị đã ngừng sử dụng |
+
+```json
+[{"ma_thiet_bi": 1, "ten_thiet_bi": "Nhiệt độ A1", "ten_phan_loai": "Cảm biến nhiệt độ",
+  "don_vi_do": "°C", "trang_thai_hoat_dong": "HOAT_DONG"},
+ {"ma_thiet_bi": 12, "ten_thiet_bi": "Quạt A1", "ten_phan_loai": "Quạt thông gió",
+  "don_vi_do": null, "trang_thai_hoat_dong": "HOAT_DONG"}]
 ```
 
-Hoặc chạy cả file trong Workbench bằng connection **migration**. Xem mục 8 để đọc kết quả.
+`trang_thai_hoat_dong`: `HOAT_DONG`, `MAT_KET_NOI` hoặc `NGUNG_SU_DUNG`.
 
----
+### `GET /api/devices/{device_id}`
 
-## 4. Tài khoản CSDL và connection Workbench
-
-Tất cả kết nối tới `127.0.0.1`, cổng `MYSQL_PORT` (`3307`). Mỗi tài khoản có một vai trò riêng:
-
-| Connection | Tài khoản | Quyền | Dùng để | Không dùng để |
-| --- | --- | --- | --- | --- |
-| **root** | `root` | Toàn quyền server | Quản trị tài khoản, quyền, trạng thái server | Chạy backend, chạy migration, làm việc hằng ngày |
-| **migration** | `dadn_migration` | Toàn quyền trên `DADN261` và `DADN261_test` | Flyway đổi cấu trúc; chạy script kiểm thử; xem cấu trúc | Chạy tay file migration hay câu DDL |
-| **app** | `app` | `SELECT, INSERT, UPDATE, DELETE, EXECUTE` trên hai CSDL | Backend kết nối; nạp dữ liệu mẫu; thử dữ liệu như backend | Thay đổi cấu trúc (bị lỗi 1142) |
-
-Quyền được cấp **tự động** khi container khởi động với volume trống: image MySQL tạo CSDL và tài khoản `app`, sau đó lần lượt chạy `database/init/01-tao-db-test.sh` và `02-tao-tai-khoan.sh`. Thư mục `init/` không chạy lại khi volume đã có dữ liệu.
-
-Chuỗi kết nối cho backend:
-
-| Backend chạy ở | Host:port | Ví dụ JDBC |
-| --- | --- | --- |
-| Trong `docker compose` | `mysql:3306` | `jdbc:mysql://mysql:3306/DADN261` |
-| Trực tiếp trên máy | `127.0.0.1:3307` | `jdbc:mysql://127.0.0.1:3307/DADN261` |
-
----
-
-## 5. Migration với Flyway
-
-**Cách hoạt động:** service `flyway` (image `flyway/flyway:11.13.3`, bản đầu tiên hỗ trợ MySQL 8.4) là công cụ chạy rồi tắt, không tự khởi động cùng `docker compose up` (`profiles: ["tools"]`). Flyway chạy các file `database/migration/V<n>__<mo_ta>.sql` theo thứ tự số phiên bản và ghi lại từng file đã chạy (kèm checksum) trong bảng `flyway_schema_history` của mỗi CSDL. `migrate` chỉ chạy những phiên bản chưa có, nên chạy lại nhiều lần vẫn an toàn.
-
-**Quy tắc:**
-
-1. Mọi thay đổi cấu trúc hoặc danh mục là **một file mới** `V<n+1>__mo_ta.sql`. Tên phải có hai dấu gạch dưới sau số phiên bản.
-2. **Không sửa file đã được migrate** ở bất kỳ máy nào trong nhóm. Flyway sẽ báo `validate` lỗi vì checksum thay đổi.
-3. **Không chạy tay file migration hay câu DDL** trong Workbench. CSDL có bảng mà không có lịch sử Flyway sẽ báo lỗi "non-empty schema".
-4. File migration và mã backend dùng thay đổi đó nằm **trong cùng một PR**.
-5. Không bật `flyway clean`.
-
-**Thêm một thay đổi:**
-
-```powershell
-# 1. Tạo database/migration/V5__them_cot_x.sql
-docker compose run --rm flyway migrate
-docker compose run --rm flyway "-url=jdbc:mysql://mysql:3306/DADN261_test?allowPublicKeyRetrieval=true" migrate
-# 2. Chạy lại kiểm thử ràng buộc (mục 3.4)
+```json
+{
+  "ma_thiet_bi": 2, "ten_thiet_bi": "Độ ẩm A1", "dia_chi_mac": "A4:CF:12:3B:5E:01", "feed_key": "a1-do-am",
+  "vi_tri_trong_phong": "Giữa phòng", "trang_thai_hoat_dong": "HOAT_DONG", "dung_luong_pin": 85,
+  "thoi_gian_hoat_dong_lan_cuoi": "2026-11-24T18:53:01+00:00",
+  "ma_phong_kho": 1, "ten_phong_kho": "Phòng cấp đông A1", "ten_phan_loai": "Cảm biến độ ẩm", "don_vi_do": "%",
+  "thiet_lap_rule": [{"ma_rule": 3, "ten_rule": "Độ ẩm bảo quản", "ma_xu_ly": "CANH_BAO_NGOAI_KHOANG",
+                      "gioi_han_tren": 95, "gioi_han_duoi": 85}],
+  "ban_ghi_moi_nhat": {"thoi_gian_ghi": "2026-11-24T18:53:01+00:00", "gia_tri_thong_so": 91.2}
+}
 ```
 
-**Thành viên khác cập nhật:**
+- `thiet_lap_rule` gồm **mọi** rule đang gán (kể cả rule pin yếu).
+- `ban_ghi_moi_nhat` là `null` với thiết bị điều khiển hoặc cảm biến chưa có bản ghi.
 
-```powershell
-git pull
-docker compose up -d mysql
-docker compose run --rm flyway migrate
-docker compose run --rm flyway "-url=jdbc:mysql://mysql:3306/DADN261_test?allowPublicKeyRetrieval=true" migrate
+### `GET /api/devices/{device_id}/readings`
+
+| Tham số | Mặc định | Ý nghĩa |
+|---|---|---|
+| `start` | không lọc | Lấy bản ghi có `thoi_gian_ghi >= start` |
+| `end` | không lọc | Lấy bản ghi có `thoi_gian_ghi <= end` |
+| `limit` | `200` | Số bản ghi tối đa, từ 1 đến 1000 |
+
+```json
+{"ma_thiet_bi": 1, "don_vi_do": "°C",
+ "ban_ghi": [{"thoi_gian_ghi": "2026-11-25T11:30:20+00:00", "gia_tri_thong_so": -19.6}]}
 ```
 
-| File | Nội dung |
-| --- | --- |
-| `V1__khoi_tao_bang.sql` | 18 bảng, kiểu dữ liệu, NOT NULL, DEFAULT, khóa chính, 2 UNIQUE, 26 khóa ngoại (RESTRICT) |
-| `V2__rang_buoc_ngu_nghia.sql` | 11 CHECK, 2 cột sinh + UNIQUE, 2 chỉ mục, 14 trigger |
-| `V3__du_lieu_danh_muc.sql` | Vai trò 1/2/3, phân loại thiết bị / thao tác / cảnh báo, 6 rule, 2 lịch trình |
-| `V4__ap_suat_va_chong_trung_ban_ghi.sql` | Loại thiết bị 5 "Cảm biến áp suất" (hPa), rule 7 "Áp suất bất thường"; UNIQUE (ma_thiet_bi, thoi_gian_ghi) trên `BangGhiDuLieu` thay cho chỉ mục thường |
+- `ban_ghi` xếp **mới trước, cũ sau** (dùng cho bảng tra cứu).
+- Lỗi: 400 khi thiết bị là thiết bị điều khiển (`This device has no readings`) hoặc `start` sau `end`; 422 khi `limit` ngoài khoảng hoặc thời gian sai định dạng (để trống ô thay vì gõ `null`).
+- Ví dụ: `/api/devices/1/readings?limit=50`, `/api/devices/1/readings?start=2026-11-24T00:00:00Z&end=2026-11-25T00:00:00Z&limit=1000`. Khi tự ghép URL, dấu `+` trong múi giờ (`+07:00`) phải viết `%2B`; dùng `URLSearchParams` hoặc hậu tố `Z` để tránh.
 
----
+## Hướng dẫn cho frontend
 
-## 6. Adafruit IO
+Repo `fresh-food-storage-frontend` đã nối các API dưới đây. Cấu hình phía frontend (file `.env.local`, không commit):
 
-Adafruit IO là **MQTT broker trên đám mây kiêm nơi lưu trữ đầu tiên** của dữ liệu cảm biến (giữ 30 ngày). Firmware gửi dữ liệu lên feed; backend nhận ngay qua MQTT, đọc bù qua REST khi bị gián đoạn, rồi ghi vào MySQL để lưu lâu dài. Ứng dụng chỉ đọc từ backend, không gọi Adafruit IO.
+```
+VITE_API_BASE_URL=http://localhost:8000/api
+VITE_DEV_USER_ID=1
+VITE_WS_URL=ws://localhost:8000/api/ws/storage-rooms/{room_id}
+```
 
-### 6.1. Tài khoản và khóa
+- `VITE_API_BASE_URL` phải có `/api` ở cuối; thiếu thì mọi lệnh gọi trả 404.
+- `VITE_DEV_USER_ID` được gửi thành header `X-User-Id` và tham số `?user_id=` (tạm thời, đến nhiệm vụ 6).
+- Mở frontend đúng địa chỉ có trong `CORS_ORIGINS` (`http://localhost:5173`, không dùng `127.0.0.1:5173`). CORS của backend cho phép mọi header (`allow_headers=["*"]`) nên header `X-User-Id` đi qua được.
+- Sửa `.env.local` xong phải khởi động lại `npm run dev`.
 
-- Cả nhóm dùng **một tài khoản chung**, vì mọi giới hạn tính theo tài khoản.
-- Lấy **Username** và **Active Key** ở biểu tượng chìa khóa (**My Key**) trên io.adafruit.com.
+Luồng màn hình và endpoint tương ứng:
 
-| Nơi dùng | Lưu ở đâu | Commit |
-| --- | --- | --- |
-| Backend | `.env` ở thư mục gốc (`AIO_USERNAME`, `AIO_KEY`, các biến `AIO_*` ở mục 3.1) | Không |
-| Thử lệnh REST | `firmware/.env` (`AIO_USERNAME`, `AIO_KEY`), cùng thư mục với `adafruit.http` | Không |
-| Mã firmware | `firmware/secrets.h` (WiFi, username, khóa) | Không |
-| Mẫu cho nhóm | `.env.example`, `firmware/.env.example`, `firmware/secrets.example.h` (để trống giá trị) | Có |
+| Màn hình (frontend) | Gọi |
+|---|---|
+| Thanh bên: danh sách phòng | `GET /api/storage-rooms` |
+| Thanh bên: mở một phòng để xem thiết bị | `GET /api/storage-rooms/{room_id}/devices` |
+| Dashboard phòng | `GET /api/storage-rooms/{room_id}/readings` (biểu đồ, giá trị hiện tại, ngưỡng) + `GET /api/storage-rooms/{room_id}/devices` (trạng thái, hỏi lại mỗi 5 giây) + WebSocket phòng |
+| Chi tiết thiết bị | `GET /api/devices/{device_id}`; với cảm biến thêm `GET /api/devices/{device_id}/readings` (lọc thời gian) |
+| Điều khiển (trong chi tiết thiết bị điều khiển) | `POST /api/devices/{device_id}/commands` (nhiệm vụ 10, **chưa có**, hiện trả 404) |
+| Cảnh báo của phòng | `GET /api/storage-rooms/{room_id}/alerts` (**chưa có**, hiện trả 404) |
 
-Kiểm tra Git đã bỏ qua các file bí mật: `git check-ignore -v .env firmware/.env firmware/secrets.h` (phải in ra dòng tương ứng trong `.gitignore`). Gửi khóa cho thành viên bằng tin nhắn riêng. Khi khóa bị lộ hoặc có người rời nhóm: **Regenerate Key** trên Adafruit IO rồi cập nhật cả ba nơi.
+Lưu ý khi làm dashboard phòng:
 
-### 6.2. Danh sách feed
+- **Mỗi đại lượng một biểu đồ, chung trục thời gian.** Nhiệt độ (khoảng -25 đến 5 °C), độ ẩm (85 đến 95 %), áp suất (980 đến 1040 hPa) chênh nhau quá lớn để chung một trục tung. Vẽ `nguong` thành đường ngang trên biểu đồ tương ứng.
+- **Cập nhật tức thời:** mỗi tin WebSocket `telemetry.created` được nối vào cuối `ban_ghi` của đúng `ma_thiet_bi`; bỏ qua điểm đã có cùng `thoi_gian_ghi` (một điểm có thể đến bằng cả REST lẫn WebSocket trong lúc vừa mở trang); bỏ các điểm cũ hơn 24 giờ ở đầu danh sách.
+- **Mất kết nối WebSocket:** kết nối lại rồi gọi lại `/readings` để lấp khoảng bị lỡ.
+- **Cảm biến không có dữ liệu trong 24 giờ** (`ban_ghi` rỗng): hiện "Không có dữ liệu trong 24 giờ" kèm trạng thái lấy từ `/devices`.
+- **Thời gian:** mọi giá trị là UTC dạng `...+00:00`; đổi sang giờ Việt Nam khi hiển thị, ví dụ `new Date(s).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })`.
+- **Cảm biến hay thiết bị điều khiển:** `don_vi_do` khác `null` là cảm biến; `null` là thiết bị điều khiển (quạt, máy nén).
 
-Mỗi thiết bị logic dùng một feed; key trùng với `ThietBiIot.feed_key`. Ba feed cuối dùng chung, không có trong CSDL (tên đặt trong `.env`).
+## Thu nhận dữ liệu từ Adafruit IO
 
-| Feed key | Nội dung | Chiều | Định dạng giá trị | Tần suất |
-| --- | --- | --- | --- | --- |
-| `a1-nhiet-do` | Nhiệt độ (°C) | Firmware → Backend | Số, dấu chấm thập phân, 1 chữ số lẻ, không kèm đơn vị. Ví dụ `-19.6` | 30 giây |
-| `a1-do-am` | Độ ẩm (%) | Firmware → Backend | Ví dụ `91.2` | 30 giây |
-| `a1-ap-suat` | Áp suất (hPa) | Firmware → Backend | Ví dụ `1008.3` | 30 giây |
-| `a1-quat` | Lệnh quạt | Backend → Firmware | Relay: `1` bật, `0` tắt. MOSFET: `0`–`100` (% tốc độ) | Khi có lệnh |
-| `canh-bao` | Lệnh LED và còi | Backend → Firmware | `1` bật, `0` tắt | Khi có / hết cảnh báo |
-| `phan-hoi` | Kết quả lệnh | Firmware → Backend | `feed\|giá trị\|kết quả`. Ví dụ `a1-quat\|1\|THANH_CONG` | Sau mỗi lệnh |
-| `trang-thai` | Trạng thái bo mạch | Firmware → Backend | `MAC\|pin %\|RSSI\|thời gian chạy (giây)`. Ví dụ `A4:CF:12:3B:5E:01\|78\|-61\|3600` | 60 giây |
+`iot_gateway.py` chạy theo thứ tự sau mỗi lần kết nối (tự kết nối lại sau 5 giây nếu lỗi):
 
-Quy tắc khi tạo feed:
+1. Đọc danh sách cảm biến từ CSDL, **đăng ký** topic MQTT `{AIO_USERNAME}/feeds/{feed_key}/json` cho từng feed.
+2. **Đọc bù** qua REST từng feed, từ thời điểm mới nhất đã có trong CSDL. Đăng ký trước rồi mới đọc bù để không lỡ tin trong khoảng giữa.
+3. **Nhận tức thời** qua MQTT.
 
-- **Tên feed đặt đúng bằng key** (Adafruit sinh key từ tên; tên có dấu sinh key khó đoán). Kiểm tra lại key ở **Feed Info**.
-- **Để feed trong nhóm Default**: feed trong nhóm khác có key dạng `nhom.feed`, làm topic và `feed_key` phức tạp.
-- **Giữ Feed History bật** (mặc định). Tắt thì Adafruit chỉ giữ giá trị cuối và backend không đọc bù được.
-- Feed `phan-hoi`, `trang-thai` dùng chuỗi phân tách `|` thay cho JSON, vì Adafruit tự phân tích JSON gửi lên feed theo các trường riêng của nó.
-- Không dùng **Actions/Triggers** của Adafruit: rule và cảnh báo đều nằm ở backend để có lưu vết trong CSDL.
+Quy tắc dữ liệu:
 
-### 6.3. Giới hạn gói Free
+- **Định dạng khác nhau giữa hai đường.** REST trả danh sách điểm dữ liệu (`value`, `created_at` ở cấp ngoài). Topic MQTT `/json` trả **thông tin cả feed**, điểm dữ liệu nằm trong trường `data`. `created_at` ở cấp ngoài của tin MQTT là **ngày tạo feed**, không dùng.
+- **`thoi_gian_ghi` = `created_at` của Adafruit, giờ UTC, cắt về đơn vị giây.** MQTT gửi kèm phần nghìn giây còn REST thì không; cắt về giây để cùng một điểm đo nhận qua hai đường có cùng thời điểm.
+- **Chống trùng:** `UNIQUE(ma_thiet_bi, thoi_gian_ghi)` (migration V4) kết hợp `INSERT IGNORE`.
+- **Giao dịch:** ghi trong `async with SessionLocal() as session, session.begin():`. Thiếu `session.begin()` thì dữ liệu bị hủy khi đóng phiên dù `rowcount = 1`.
+- Tin hoặc điểm dữ liệu không hợp lệ (không phải số, thiếu trường) chỉ bị bỏ qua và ghi log, không làm ngắt kết nối.
+- **Lưu trữ:** Adafruit IO (gói Free) chỉ giữ mỗi điểm 30 ngày; dữ liệu lâu dài nằm trong MySQL. Backend phải chạy ít nhất một lần trong 30 ngày kể từ khi dữ liệu được gửi để đọc bù kịp.
 
-| Giới hạn | Ảnh hưởng |
-| --- | --- |
-| 10 feed | Bộ demo dùng 7 feed; bộ thứ hai chỉ nên có 1–2 cảm biến |
-| 30 điểm dữ liệu/phút (mọi thao tác ghi, kể cả lệnh backend gửi và nút toggle trên dashboard) | Firmware gửi 30 giây/lần; một bộ thiết bị dùng khoảng 9 điểm/phút. Nhiều người cùng thử dễ chạm giới hạn |
-| Lưu 30 ngày | MySQL là nơi lưu lâu dài |
-| 300 yêu cầu HTTP/phút | Đọc bù chia trang, tối đa 1000 điểm/lần |
-| Vượt giới hạn | REST trả `429`; vượt nhiều lần qua MQTT có thể bị chặn tạm thời; thông báo gửi tới topic `{username}/throttle` |
+Log khi chạy bình thường:
 
-### 6.4. Kiểm tra hạ tầng Adafruit IO
+| Log | Ý nghĩa |
+|---|---|
+| `Đã kết nối Adafruit IO, đang nghe N feed: ...` | Kết nối MQTT thành công |
+| `Đọc bù a1-nhiet-do: lưu N điểm mới.` | Kết quả đọc bù của một feed |
+| `Không đọc bù được feed a2-nhiet-do: ... 404 ...` | Feed có trong CSDL nhưng chưa tạo trên Adafruit IO (bình thường với dữ liệu mẫu) |
+| `Đọc bù xong, bắt đầu nhận dữ liệu tức thời.` | Bắt đầu nhận tin MQTT |
+| `Nhận a1-nhiet-do = -19.6 (...)` | Một điểm mới nhận qua MQTT đã được lưu |
+| `Bỏ qua dữ liệu không hợp lệ từ ...` | Điểm dữ liệu lỗi bị bỏ qua |
+| `Lỗi kết nối Adafruit IO (...), thử kết nối lại sau 5s...` | Lỗi bất kỳ trong vòng lặp; xem tên loại lỗi trong ngoặc |
 
-1. **Giả lập firmware và backend gửi/đọc qua REST:** dùng `firmware/adafruit.http` với extension REST Client. Hướng dẫn chi tiết trong `firmware/README.md`.
-2. **Giả lập backend nhận qua MQTT:** MQTT Explorer kết nối `io.adafruit.com:8883` (bật TLS), username Adafruit, mật khẩu là AIO Key. Xóa topic mặc định `#` và `$SYS/#`, thêm từng topic `{username}/feeds/<feed key>/json`, `{username}/throttle`, `{username}/errors`. Gửi một giá trị qua REST thì tin dạng JSON (có `id`, `value`, `created_at`) phải hiện ngay.
-3. **Dashboard (tùy chọn):** toggle cho `a1-quat` và `canh-bao` phải đặt **On = `1`, Off = `0`** (mặc định là `ON`/`OFF`, sai định dạng).
+Gửi dữ liệu thử: file `firmware/adafruit.http` (extension **REST Client**, đọc `AIO_USERNAME`/`AIO_KEY` từ `firmware/.env`) hoặc nút **Add Data** trên trang feed của io.adafruit.com. Hạn chế gửi dữ liệu thử lên feed thật: mọi điểm đều được lưu vĩnh viễn vào MySQL và hiện trên biểu đồ.
 
-### 6.5. Backend lấy dữ liệu về MySQL
+## Dữ liệu thời gian thực (WebSocket)
 
-- **MQTT (tức thời):** một tiến trình duy nhất subscribe `{username}/feeds/<feed key>/json` cho từng feed cảm biến cùng `phan-hoi`, `trang-thai`; mỗi tin ghi `BangGhiDuLieu` với `thoi_gian_ghi = created_at` (UTC).
-- **REST (đọc bù):** khi khởi động hoặc kết nối lại, với mỗi feed cảm biến gọi `GET /api/v2/{username}/feeds/<feed key>/data?start_time=<thời gian ghi mới nhất trong MySQL>&limit=1000`, đọc tiếp theo header `Link`.
-- **Chống trùng:** subscribe MQTT trước, đọc bù sau; ghi bằng `INSERT IGNORE`. Ràng buộc UNIQUE (ma_thiet_bi, thoi_gian_ghi) ở V4 tự loại phần trùng giữa hai kênh. `ma_ban_ghi` chỉ là thứ tự ghi; mọi truy vấn sắp theo `thoi_gian_ghi`.
-- **Trạng thái bo:** tin `trang-thai` cập nhật `dung_luong_pin`, `thoi_gian_hoat_dong_lan_cuoi` cho mọi thiết bị có cùng `dia_chi_mac`, nên MAC của thiết bị thật phải đúng (mục 3.3).
+```
+ws://<host>/api/ws/storage-rooms/{room_id}?user_id=<ma_nguoi_dung>
+```
 
----
+- Bị từ chối khi người dùng không tồn tại, bị khóa, thiếu `user_id`, hoặc phòng ngoài phạm vi. Backend từ chối trước khi bắt tay xong, nên trình duyệt báo mã đóng **1006** và log uvicorn ghi `403 [rejected]`.
+- Chỉ nhận dữ liệu của các thiết bị **thuộc phòng đó tại lúc kết nối**. Thiết bị mới thêm vào phòng cần kết nối lại (sẽ cải thiện ở nhiệm vụ 14.2).
+- Mỗi tin có dạng (thời gian cùng định dạng với REST):
 
-## 7. Dữ liệu mẫu
+  ```json
+  {"event": "telemetry.created",
+   "data": {"ma_thiet_bi": 1, "feed_key": "a1-nhiet-do",
+            "gia_tri_thong_so": -19.6, "thoi_gian_ghi": "2026-11-24T19:07:11+00:00"}}
+  ```
 
-Mật khẩu mọi tài khoản mẫu: **`Kho@12345`** (chỉ dùng cho môi trường phát triển). Mật khẩu được lưu dạng băm bcrypt.
+Cách dùng ở dashboard phòng ("ảnh chụp + dòng cập nhật"):
 
-| Tên đăng nhập | Vai trò | Phạm vi |
-| --- | --- | --- |
-| `chu.an` | Chủ doanh nghiệp | Nhà kho 1 (phòng A1, A2, A3) |
-| `chu.binh` | Chủ doanh nghiệp | Nhà kho 2 (phòng B1) |
-| `ql.cuong` | Quản lý kho | Phòng A1, A2 |
-| `ql.dung` | Quản lý kho | Phòng A3 |
-| `ql.lan` | Quản lý kho | Phòng B1 |
-| `nv.em` | Nhân viên vận hành | Phòng A1, A2 |
-| `nv.giang` | Nhân viên vận hành | Phòng A2, A3 |
-| `nv.huy` | Nhân viên vận hành | Phòng A3 |
-| `nv.tam` | Nhân viên vận hành | Phòng B1 |
-| `nv.khoa` | Nhân viên vận hành, **bị khóa** | Phòng A1 |
+1. Gọi `GET /api/storage-rooms/{room_id}/readings` để lấy dữ liệu 24 giờ.
+2. Mở WebSocket; mỗi tin `telemetry.created` được nối vào cuối `ban_ghi` của `ma_thiet_bi` tương ứng.
+3. Khi mất kết nối: kết nối lại, rồi gọi lại bước 1 để lấp khoảng dữ liệu bị lỡ.
 
-Ngoài ra có 10 thiết bị mẫu (gồm 1 thiết bị mất kết nối, 1 không phản hồi lệnh, 1 ngừng sử dụng) và 2 thiết bị thật của bộ demo (`a1-ap-suat`, `a1-quat`, nạp ở mục 3.3), bản ghi cảm biến mỗi 30 phút trong 24 giờ qua, nhật kí thao tác từ người dùng / lịch trình / rule, 6 cảnh báo ở đủ các trạng thái, tin nhắn có đính kèm cảnh báo và chấm công của nhân viên lẫn quản lý. Thời gian được tính lùi từ lúc chạy script nên dữ liệu luôn "gần đây".
+### Kịch bản kiểm thử (đã chạy tay, đều đạt)
 
-Chỉ thiết bị phòng A1 (`a1-nhiet-do`, `a1-do-am`, `a1-ap-suat`, `a1-quat`) có feed thật trên Adafruit IO; thiết bị các phòng khác chỉ để hiển thị và thử phân quyền.
+Mở `http://127.0.0.1:8000/docs`, F12 → Console, dán hàm trợ giúp:
 
-Nạp lại từ đầu: `docker compose down -v` → mục 3.2 → mục 3.3.
+```js
+function ketNoi(roomId, userId, ten) {
+  const url = `ws://127.0.0.1:8000/api/ws/storage-rooms/${roomId}` + (userId ? `?user_id=${userId}` : "");
+  const ws = new WebSocket(url);
+  ws.onopen = () => console.log(`[${ten}] ĐÃ KẾT NỐI`);
+  ws.onmessage = (e) => console.log(`[${ten}] NHẬN:`, JSON.parse(e.data));
+  ws.onclose = (e) => console.log(`[${ten}] ĐÓNG, code = ${e.code}`);
+  return ws;
+}
+```
 
----
+| Ca | Lệnh | Gửi lên | Mong đợi |
+|---|---|---|---|
+| T1 | `t1 = ketNoi(1, 1, "T1")` | `a1-nhiet-do` | Kết nối được; nhận sự kiện của thiết bị 1 |
+| T2 | `t2 = ketNoi(2, 1, "T2")` | `a1-nhiet-do` | Kết nối được; **không** nhận (thiết bị 1 thuộc phòng 1) |
+| T3 | `ketNoi(1, 2, "T3")` | – | Bị từ chối (phòng của chủ doanh nghiệp khác) |
+| T4 | `ketNoi(3, 3, "T4")` | – | Bị từ chối (quản lý không phụ trách phòng 3) |
+| T5 | `t5 = ketNoi(1, 5, "T5")` | `a1-ap-suat` | Nhân viên được phân công: nhận sự kiện của thiết bị 11 |
+| T6 | `ketNoi(1, 10, ...)`, `ketNoi(1, 999, ...)`, `ketNoi(1, null, ...)` | – | Cả ba bị từ chối (bị khóa, không tồn tại, thiếu `user_id`) |
+| T7 | `t7a = ketNoi(1, 1, "T7a")`, `t7b = ketNoi(1, 1, "T7b")` | `a1-do-am` | Cả hai cùng nhận |
+| T8 | `t7a.close()` | `a1-do-am` | T7a đóng (mã 1005); T7b vẫn nhận; log uvicorn không lỗi |
 
-## 8. Kiểm thử ràng buộc
+## Quy ước
 
-`database/tests/kiem_thu_rang_buoc.sql` chạy **67 ca** trên `DADN261_test` (CSDL phải đã migrate tới V4). Mỗi ca chạy một câu lệnh và so mã lỗi thực tế với mã lỗi kỳ vọng:
+- **Tiếng Anh:** đường dẫn (chữ thường, nối bằng `-`), tên file, hàm, lớp, tag, thông báo lỗi.
+- **Tiếng Việt:** trường JSON, trùng tên cột CSDL (`ma_phong_kho`, `gia_tri_thong_so`…). Trường tính toán đặt cùng kiểu (`so_luong_thiet_bi`).
+- **Mỗi file nghiệp vụ** có một router với `prefix="/api"` và một tag riêng.
+- **Thời gian:** CSDL lưu UTC; REST và WebSocket đều trả dạng `...+00:00`, frontend tự đổi sang giờ Việt Nam. Xem giờ Việt Nam trong Workbench: `CONVERT_TZ(thoi_gian_ghi, '+00:00', '+07:00')`.
+- **Khoảng thời gian:** `start <= thoi_gian_ghi <= end` (gồm cả hai mốc) ở mọi endpoint bản ghi.
+- **Cảm biến và thiết bị điều khiển:** thiết bị có `don_vi_do` khác `null` là cảm biến (có bản ghi đo); `null` là thiết bị điều khiển.
+- **SQL:** giá trị luôn truyền qua tham số `:ten`, không ghép chuỗi (chống SQL injection). Chỉ ghép thêm các đoạn SQL cố định viết sẵn trong code. Kiểm tra rỗng bằng `IS NULL`/`IS NOT NULL`, so sánh giá trị bằng `=`/`<>`.
+- **Phạm vi:** mọi endpoint lọc dữ liệu qua `get_room_ids()`. Ngoài phạm vi trả 404, không trả 403, để không lộ dữ liệu của tổ chức khác.
+- **Bắt lỗi chung `Exception`** chỉ ở nơi cố ý (vòng kết nối lại, EventBus, gửi WebSocket), kèm `# noqa: BLE001` và lý do.
 
-| Mã | Nghĩa |
-| --- | --- |
-| 0 | Thành công |
-| 3819 | Vi phạm CHECK |
-| 1062 | Trùng UNIQUE |
-| 1644 | Trigger từ chối (SIGNAL) |
-| 1451 | Xóa dòng đang được tham chiếu |
-| 1452 | Tham chiếu tới dòng không tồn tại |
+## Kiểm tra nhanh (dữ liệu mẫu)
 
-Toàn bộ dữ liệu thử nằm trong một transaction và bị **ROLLBACK** ở cuối, nên chạy lại bao nhiêu lần cũng được. Kết quả gồm ba bảng: tổng hợp, các ca **KHÔNG ĐẠT** (phải rỗng) và toàn bộ 67 ca. Mã `RB..` của mỗi ca ứng với ràng buộc ngữ nghĩa trong tài liệu đặc tả RD.
+| `X-User-Id` | Tài khoản | Vai trò | Phòng truy cập được |
+|---|---|---|---|
+| 1 | chu.an | Chủ doanh nghiệp | 1, 2, 3 |
+| 2 | chu.binh | Chủ doanh nghiệp | 4 |
+| 3 | ql.cuong | Quản lý kho | 1, 2 |
+| 5 | nv.em | Nhân viên vận hành | 1, 2 |
+| 10 | nv.khoa | Bị khóa | – (403) |
 
-Thêm ca mới: gọi `kt_chay('T68', 'RBxx', 'mô tả', <mã lỗi kỳ vọng>, "<câu SQL>")` trước dòng `ROLLBACK;`, hoặc `kt_kiem_tra(...)` với một biểu thức phải trả về đúng.
+Ví dụ với `X-User-Id: 1`:
 
----
+| Gọi | Mong đợi |
+|---|---|
+| `GET /api/storage-rooms/1/readings` | Cảm biến 1, 2, 11 của phòng 1, mỗi cảm biến có `nguong` và `ban_ghi` 24 giờ |
+| `GET /api/storage-rooms/1/devices` | Thiết bị 1, 2, 3, 11, 12 (không có thiết bị 10 đã ngừng sử dụng) |
+| `GET /api/devices/12` | Quạt A1: `don_vi_do: null`, `ban_ghi_moi_nhat: null` |
+| `GET /api/devices/3/readings` | 400 (máy nén không có bản ghi) |
+| `GET /api/storage-rooms/4/readings` | 404 (phòng của chủ doanh nghiệp khác) |
 
-## 9. Thiết kế CSDL tóm tắt
+Thiết bị thật đang dùng feed `a1-nhiet-do` (thiết bị 1), `a1-do-am` (2), `a1-ap-suat` (11). Các feed `a2-*`, `a3-*`, `b1-*` chỉ có trong dữ liệu mẫu.
 
-- **18 bảng**, 6 nhóm: người dùng và vai trò · cấu trúc kho và nhân sự · thiết bị và dữ liệu cảm biến · lịch trình và rule · nhật kí thao tác và cảnh báo · tin nhắn nội bộ.
-- **Vai trò cố định:** 1 Chủ doanh nghiệp · 2 Quản lý kho · 3 Nhân viên vận hành. Trigger kiểm tra vai trò dựa trên các mã này.
-  - Chủ doanh nghiệp sở hữu nhà kho.
-  - Quản lý kho phụ trách phòng kho (1:N).
-  - Nhân viên vận hành làm việc tại phòng kho (N:M, bảng `NhanVienLamViec`).
-  - Quản lý và nhân viên chấm công; chủ doanh nghiệp không chấm công.
-- **DB giữ toàn vẹn dữ liệu, backend giữ phân quyền.**
-  - DB: CHECK, UNIQUE, trigger. Ví dụ: người phụ trách phòng phải là Quản lý kho; nhật kí thao tác chỉ được thêm, không sửa hay xóa.
-  - Backend: ai được làm gì, ở kho/phòng nào, vì DB không biết người đang đăng nhập (backend dùng một tài khoản `app` duy nhất).
-- **Nhật kí thao tác chỉ được thêm.** Backend chờ phản hồi từ thiết bị (hoặc hết thời gian chờ) rồi mới ghi, kèm `ket_qua_thao_tac`; không cập nhật được về sau.
-- **Xử lý cảnh báo:** backend dùng `UPDATE … WHERE ma_nguoi_dung IS NULL` để chỉ người đầu tiên được ghi nhận; trigger tự chuyển trạng thái `DA_XU_LY` và điền thời gian.
-- **Bản ghi cảm biến:** mỗi thiết bị tối đa một bản ghi tại một thời điểm (UNIQUE ở V4, ràng buộc RB29), để ghi từ MQTT và đọc bù từ REST không bị trùng.
-- **Đèn LED và còi** không có trong CSDL: chỉ nhận lệnh bật/tắt qua feed `canh-bao`.
+## Hạn chế hiện tại
 
-Chi tiết từng bảng, các ràng buộc ngữ nghĩa (RB01–RB28; RB29 bổ sung ở V4), CHECK và trigger: xem tài liệu đặc tả RD (đặt file `Dac_ta_luoc_do_quan_he_RD.docx` trong `docs/`). Cấu hình linh kiện và quy trình firmware – Adafruit IO – backend: `docs/cau_hinh_va_quy_trinh_ket_noi.docx`.
+- **Trạng thái thiết bị tự chuyển sang `MAT_KET_NOI`** khi thiết bị ngừng gửi dữ liệu (nhiệm vụ 17.1): đến hết buổi demo chỉ có bản tạm; bản chính thức có ở phiên bản mới, xem mã nguồn và PR tương ứng.
+- **Thiết bị điều khiển (quạt, máy nén) luôn hiện `HOAT_DONG`**, vì chưa đọc tín hiệu của bo mạch qua feed `trang-thai` (nhiệm vụ 14.3).
+- **Danh sách thiết bị của WebSocket** chỉ lấy lúc kết nối (nhiệm vụ 14.2).
+- **Xác thực tạm thời** qua `X-User-Id`/`?user_id=` (nhiệm vụ 6, 6.1).
 
----
+## Việc tiếp theo
 
-## 10. Quy trình Git
+- Nhiệm vụ 7.1: tái cấu trúc `iot_gateway.py` thành `app/iot/` theo mẫu Adapter (`IoTAdapter`, `AdafruitAdapter`, `FakeAdapter`, chọn qua `IOT_PROVIDER`).
+- Nhiệm vụ 10: điều khiển thiết bị (`POST /api/devices/{device_id}/commands`).
+- Nhiệm vụ 14.1–14.3: nghe feed thiết bị mới không cần khởi động lại, cập nhật danh sách thiết bị cho WebSocket, đọc feed `trang-thai`.
+- Nhiệm vụ 23.1: API tổng kết dữ liệu theo khoảng (series) cho báo cáo của chủ doanh nghiệp và quản lý kho.
+- Nhiệm vụ 6 và 6.1: đăng nhập JWT cho REST và WebSocket.
+- Nhiệm vụ 27.1: kiểm thử tự động phần thu nhận và thời gian thực.
+- Nhiệm vụ 30.1: chuẩn bị dữ liệu demo (xóa bản ghi kiểm thử, thống nhất rule phòng 1 với môi trường thật).
 
-- Nhánh `main` được bảo vệ (ruleset `bao-ve-main`): chỉ nhận thay đổi qua Pull Request.
-- Tên nhánh: `feature/<STT>-<mo-ta-ngan>` theo số thứ tự nhiệm vụ, ví dụ `feature/3-docker-mysql`.
-- Nên mỗi PR một nhiệm vụ; mô tả PR ghi số thứ tự nhiệm vụ và mã use case liên quan.
-- Không commit `.env`, `firmware/.env`, `firmware/secrets.h`, file dump CSDL hay mật khẩu. `.gitignore` cần có `.env` và `**/secrets.h`.
-
----
-
-## 11. Lệnh thường dùng
-
-| Việc | Lệnh |
-| --- | --- |
-| Khởi động MySQL | `docker compose up -d mysql` |
-| Xem trạng thái, cổng | `docker compose ps` |
-| Xem log MySQL | `docker compose logs --tail 50 mysql` |
-| Dừng (giữ dữ liệu) | `docker compose stop` |
-| Xóa sạch, dựng lại | `docker compose down -v` rồi làm lại mục 3.2 |
-| Migrate CSDL chính | `docker compose run --rm flyway migrate` |
-| Trạng thái migration | `docker compose run --rm flyway info` |
-| Kiểm tra checksum | `docker compose run --rm flyway validate` |
-| Kiểm tra file bí mật bị Git bỏ qua | `git check-ignore -v .env firmware/.env firmware/secrets.h` |
-
----
-
-## 12. Xử lý sự cố
+## Xử lý sự cố
 
 | Triệu chứng | Nguyên nhân | Cách xử lý |
-| --- | --- | --- |
-| `Found non-empty schema(s) … but no schema history table` | Đã chạy tay file SQL trong Workbench trước khi Flyway chạy | `docker compose down -v`, làm lại mục 3.2. Không dùng `baseline` |
-| `WARNING: DB: Trigger does not exist (1360)` | Ghi chú của `DROP TRIGGER IF EXISTS` trên CSDL trống | Bỏ qua |
-| `Using MySQL 8.4 which is newer than … verified` | Flyway chỉ liệt kê bản đã kiểm thử | Bỏ qua |
-| `Validate failed: Migration checksum mismatch` | File migration đã chạy bị sửa | Hoàn tác thay đổi trong file đó; đưa thay đổi vào file `V` mới |
-| Workbench: `Unable to connect to 127.0.0.1` | Container không chạy, hoặc sai cổng | `docker compose ps`; cổng phải là `127.0.0.1:3307->3306/tcp` |
-| `Access denied for user …` sau `down -v` | Tài khoản được tạo lại theo mật khẩu hiện tại trong `.env` | Workbench: **Clear** mật khẩu cũ, **Store in Vault** mật khẩu mới |
-| `Chua khai bao … trong .env` | Thiếu biến trong `.env` hoặc chạy lệnh ở sai thư mục | Lưu `.env`, chạy lệnh ở thư mục gốc dự án |
-| Lỗi 1175 `safe update mode` trong Workbench | Workbench chặn UPDATE/DELETE không có WHERE theo khóa | Thêm WHERE theo khóa; script kiểm thử tự tắt trong phiên |
-| Lỗi 1142 `command denied` | Đang dùng tài khoản `app` để đổi cấu trúc | Đúng thiết kế; đổi cấu trúc bằng migration |
-| Lỗi 1419 khi tạo trigger | Thiếu cờ `--log-bin-trust-function-creators=1` | Kiểm tra `command` của service `mysql` |
-| Script `init/*.sh` lỗi `\r` / `bad interpreter` | File `.sh` dùng CRLF | Chuyển sang LF trong VS Code, rồi `down -v` |
-| Sửa script trong `init/` mà không có tác dụng | `init/` chỉ chạy khi volume trống | `docker compose down -v` |
-| Flyway hoặc Workbench: `Access denied for user 'dadn_migration'` | Script `02-tao-tai-khoan.sh` không chạy (thường do `01`/`02` dùng CRLF) nên tài khoản không được tạo | Đổi `.sh` sang LF, `docker compose down -v`, kiểm tra log có `running …/02-tao-tai-khoan.sh` |
-| `docker compose exec … -e "SQL có dấu cách"` báo lỗi 1064 | Windows PowerShell 5.1 làm mất dấu nháy kép bên trong tham số | Gọi trực tiếp: `docker compose exec mysql mysql -uroot -p -e "…"` |
-| Adafruit IO trả `401` | AIO Key sai, hoặc `.env` không cùng thư mục với `adafruit.http` | Kiểm tra `firmware/.env` |
-| Adafruit IO trả `404` | Sai username hoặc feed key | Đối chiếu bảng mục 6.2 |
-| Adafruit IO trả `429` / có tin ở topic `throttle` | Vượt 30 điểm/phút trên cả tài khoản | Chờ khoảng 1 phút; dừng các script gửi lặp |
-| Firmware nhận `ON`/`OFF` thay vì `1`/`0` | Toggle trên dashboard để giá trị mặc định | Đặt On = `1`, Off = `0` |
+|---|---|---|
+| `uvicorn is not recognized` | Chạy ở sai thư mục hoặc chưa kích hoạt venv | `cd backend`, `.\venv\Scripts\activate`, chạy lại |
+| `Fatal error in launcher: Unable to create process using ...\venv\Scripts\python.exe` | Đã đổi tên hoặc di chuyển thư mục dự án; file `.exe` trong venv lưu đường dẫn cũ | Tạm thời: `python -m uvicorn app.main:app --reload`. Triệt để: xóa `venv`, tạo lại bằng `py -3.12 -m venv venv`, cài lại `requirements-dev.txt` |
+| `NotImplementedError` (`add_reader`) ở phần Adafruit | Windows, chạy uvicorn không có `--reload` | Thêm `--reload` hoặc dùng `python dev_server.py` |
+| Frontend nhận 404 ở `/storage-rooms/...` | Thiếu `/api` trong `VITE_API_BASE_URL` | Sửa `.env.local`, khởi động lại `npm run dev` |
+| Frontend nhận 422 | Thiếu header `X-User-Id` | Kiểm tra `VITE_DEV_USER_ID` |
+| Trình duyệt báo lỗi CORS | Mở frontend bằng địa chỉ không có trong `CORS_ORIGINS` | Mở `http://localhost:5173` hoặc thêm địa chỉ vào `CORS_ORIGINS` |
+| Dashboard phòng không có bản ghi dù CSDL có | Dashboard chỉ lấy 24 giờ gần nhất; dữ liệu thử cũ hơn | Gửi dữ liệu mới, hoặc xem trang chi tiết thiết bị với khoảng thời gian dài hơn |
+| Workbench không thấy bản ghi mới nhất | Câu `SELECT *` không có `ORDER BY` bị cắt ở "Limit to 1000 rows"; giờ trong CSDL là UTC | Dùng `ORDER BY thoi_gian_ghi DESC` và `CONVERT_TZ(thoi_gian_ghi, '+00:00', '+07:00')` |
+| Thiếu một đoạn bản ghi trong CSDL | Adafruit trả `429` (vượt 30 điểm/phút trên cả tài khoản) hoặc nguồn gửi bị gián đoạn | Kiểm tra trang feed trên io.adafruit.com; nếu Adafruit có điểm mà CSDL không có, xem log đọc bù của backend |

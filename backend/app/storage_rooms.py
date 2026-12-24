@@ -8,6 +8,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import get_current_user, get_room_ids
 from app.database import get_session
 
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, Field
+from app.auth import MANAGER, OWNER, get_current_user, get_room_ids
+
 router = APIRouter(prefix="/api", tags=["Storage rooms"])
 DASHBOARD_HOURS = 24
 VALUE_RULE_CODES = ["CANH_BAO_NGOAI_KHOANG", "BAT_KHI_VUOT_NGUONG_TREN"]
@@ -122,3 +126,190 @@ async def get_room_readings(
         "end": end.replace(tzinfo=UTC),
         "thiet_bi": sensors,
     }
+
+
+class StorageRoomCreate(BaseModel):
+    ma_nha_kho: int
+    ma_nguoi_quan_ly: int
+    ten_phong_kho: str = Field(..., min_length=1, max_length=100)
+    vi_tri_phong_kho: str | None = Field(default=None, max_length=255)
+    thong_tin_phong_kho: str | None = Field(default=None, max_length=255)  # gồm loại thực phẩm
+
+
+class StorageRoomUpdate(BaseModel):
+    ma_nguoi_quan_ly: int | None = None
+    ten_phong_kho: str | None = Field(default=None, min_length=1, max_length=100)
+    vi_tri_phong_kho: str | None = Field(default=None, max_length=255)
+    thong_tin_phong_kho: str | None = Field(default=None, max_length=255)
+
+
+async def _validate_manager(session: AsyncSession, manager_id: int) -> None:
+    row = (
+        await session.execute(
+            text("SELECT ma_vai_tro, trang_thai_tai_khoan FROM NguoiDung WHERE ma_nguoi_dung = :id"),
+            {"id": manager_id},
+        )
+    ).first()
+    if row is None:
+        raise HTTPException(400, "Người quản lý không tồn tại")
+    if row.ma_vai_tro != MANAGER:
+        raise HTTPException(400, "Người phụ trách phòng kho phải có vai trò Quản lý kho")
+    if row.trang_thai_tai_khoan == "BI_KHOA":
+        raise HTTPException(400, "Tài khoản người quản lý đang bị khóa")
+
+
+@router.get("/storage-rooms/{room_id}")
+async def get_storage_room(
+    room_id: int,
+    user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Chi tiết một phòng kho."""
+    if room_id not in await get_room_ids(session, user):
+        raise HTTPException(404, "Không tìm thấy phòng kho")
+
+    row = (
+        await session.execute(
+            text("""
+                SELECT pk.ma_phong_kho, pk.ma_nha_kho, nk.ten_nha_kho,
+                       pk.ma_nguoi_quan_ly, nd.ten_nguoi_dung AS ten_nguoi_quan_ly,
+                       pk.ten_phong_kho, pk.vi_tri_phong_kho, pk.thong_tin_phong_kho
+                FROM PhongKho pk
+                JOIN NhaKho nk ON nk.ma_nha_kho = pk.ma_nha_kho
+                JOIN NguoiDung nd ON nd.ma_nguoi_dung = pk.ma_nguoi_quan_ly
+                WHERE pk.ma_phong_kho = :id
+            """),
+            {"id": room_id},
+        )
+    ).mappings().one()
+    return dict(row)
+
+
+@router.post("/storage-rooms", status_code=status.HTTP_201_CREATED)
+async def create_storage_room(
+    body: StorageRoomCreate,
+    user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Chỉ Chủ doanh nghiệp được tạo phòng kho trong nhà kho mình sở hữu."""
+    if user["role"] != OWNER:
+        raise HTTPException(403, "Chỉ chủ doanh nghiệp mới có quyền tạo phòng kho")
+
+    wh = (
+        await session.execute(
+            text("SELECT ma_nha_kho FROM NhaKho WHERE ma_nha_kho = :wid AND ma_chu_doanh_nghiep = :uid"),
+            {"wid": body.ma_nha_kho, "uid": user["user_id"]},
+        )
+    ).first()
+    if wh is None:
+        raise HTTPException(404, "Không tìm thấy nhà kho")
+
+    await _validate_manager(session, body.ma_nguoi_quan_ly)
+
+    result = await session.execute(
+        text("""
+            INSERT INTO PhongKho (ma_nguoi_quan_ly, ma_nha_kho, ten_phong_kho, vi_tri_phong_kho, thong_tin_phong_kho)
+            VALUES (:mgr, :wid, :ten, :vi_tri, :thong_tin)
+        """),
+        {
+            "mgr": body.ma_nguoi_quan_ly,
+            "wid": body.ma_nha_kho,
+            "ten": body.ten_phong_kho.strip(),
+            "vi_tri": body.vi_tri_phong_kho.strip() if body.vi_tri_phong_kho else None,
+            "thong_tin": body.thong_tin_phong_kho.strip() if body.thong_tin_phong_kho else None,
+        },
+    )
+    await session.commit()
+    new_id = result.lastrowid
+
+    row = (
+        await session.execute(
+            text("""
+                SELECT ma_phong_kho, ma_nha_kho, ma_nguoi_quan_ly,
+                       ten_phong_kho, vi_tri_phong_kho, thong_tin_phong_kho
+                FROM PhongKho
+                WHERE ma_phong_kho = :id
+            """),
+            {"id": new_id},
+        )
+    ).mappings().one()
+    return dict(row)
+
+
+@router.put("/storage-rooms/{room_id}")
+async def update_storage_room(
+    room_id: int,
+    body: StorageRoomUpdate,
+    user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Chủ doanh nghiệp sửa được mọi trường; Quản lý kho chỉ sửa thông tin phòng mình phụ trách."""
+    if user["role"] not in (OWNER, MANAGER):
+        raise HTTPException(403, "Bạn không có quyền cập nhật phòng kho")
+
+    if room_id not in await get_room_ids(session, user):
+        raise HTTPException(404, "Không tìm thấy phòng kho")
+
+    updates = body.model_dump(exclude_unset=True)
+    if not updates:
+        raise HTTPException(400, "Không có trường nào để cập nhật")
+
+    if "ma_nguoi_quan_ly" in updates:
+        if user["role"] != OWNER:
+            raise HTTPException(403, "Chỉ chủ doanh nghiệp mới được đổi người quản lý phòng kho")
+        await _validate_manager(session, updates["ma_nguoi_quan_ly"])
+
+    set_clauses = ", ".join(f"{col} = :{col}" for col in updates)
+    params = {k: v.strip() if isinstance(v, str) else v for k, v in updates.items()}
+    params["id"] = room_id
+
+    await session.execute(text(f"UPDATE PhongKho SET {set_clauses} WHERE ma_phong_kho = :id"), params)
+    await session.commit()
+
+    row = (
+        await session.execute(
+            text("""
+                SELECT ma_phong_kho, ma_nha_kho, ma_nguoi_quan_ly,
+                       ten_phong_kho, vi_tri_phong_kho, thong_tin_phong_kho
+                FROM PhongKho
+                WHERE ma_phong_kho = :id
+            """),
+            {"id": room_id},
+        )
+    ).mappings().one()
+    return dict(row)
+
+
+@router.delete("/storage-rooms/{room_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_storage_room(
+    room_id: int,
+    user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Chặn xóa phòng kho nếu vẫn còn thiết bị (UC01-E2) hoặc nhân viên được phân công."""
+    if user["role"] != OWNER:
+        raise HTTPException(403, "Chỉ chủ doanh nghiệp mới có quyền xóa phòng kho")
+
+    if room_id not in await get_room_ids(session, user):
+        raise HTTPException(404, "Không tìm thấy phòng kho")
+
+    device_count = (
+        await session.execute(
+            text("SELECT COUNT(*) FROM ThietBiIot WHERE ma_phong_kho = :id"),
+            {"id": room_id},
+        )
+    ).scalar_one()
+    if device_count > 0:
+        raise HTTPException(409, "Không thể xóa phòng kho vì vẫn còn thiết bị được gán")
+
+    staff_count = (
+        await session.execute(
+            text("SELECT COUNT(*) FROM NhanVienLamViec WHERE ma_phong_kho = :id"),
+            {"id": room_id},
+        )
+    ).scalar_one()
+    if staff_count > 0:
+        raise HTTPException(409, "Không thể xóa phòng kho vì vẫn còn nhân viên được phân công")
+
+    await session.execute(text("DELETE FROM PhongKho WHERE ma_phong_kho = :id"), {"id": room_id})
+    await session.commit()

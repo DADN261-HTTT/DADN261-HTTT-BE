@@ -11,7 +11,7 @@ from app.event_bus import event_bus
 
 
 def parse_utc_timestamp(created_at: str) -> datetime:
-    """Chuyển chuỗi ISO timestamp (ví dụ từ Adafruit IO created_at) về UTC datetime (độ phân giải ms)."""
+    """Chuyển chuỗi ISO timestamp (ví dụ created_at của Adafruit IO) về UTC không kèm múi giờ, cắt về giây."""
     dt = datetime.fromisoformat(created_at)
     if dt.tzinfo is not None:
         dt = dt.astimezone(UTC).replace(tzinfo=None)
@@ -57,14 +57,15 @@ async def save_telemetry_point(
     """Lưu 1 điểm dữ liệu bằng INSERT IGNORE; nếu được chèn mới thì phát sự kiện dữ liệu mới."""
     gia_tri_thong_so = float(raw_value)
     thoi_gian_ghi = parse_utc_timestamp(created_at_iso)
+    status_changed_payload: dict[str, Any] | None = None
 
     async with SessionLocal() as session, session.begin():
         res = await session.execute(
             text(
                 """
-                    INSERT IGNORE INTO BangGhiDuLieu (ma_thiet_bi, thoi_gian_ghi, gia_tri_thong_so)
-                    VALUES (:ma_thiet_bi, :thoi_gian_ghi, :gia_tri_thong_so);
-                    """
+                INSERT IGNORE INTO BangGhiDuLieu (ma_thiet_bi, thoi_gian_ghi, gia_tri_thong_so)
+                VALUES (:ma_thiet_bi, :thoi_gian_ghi, :gia_tri_thong_so);
+                """
             ),
             {
                 "ma_thiet_bi": ma_thiet_bi,
@@ -72,16 +73,53 @@ async def save_telemetry_point(
                 "gia_tri_thong_so": gia_tri_thong_so,
             },
         )
-        await session.execute(
-            text("""
+        inserted = (res.rowcount or 0) > 0
+
+        dev = (
+            await session.execute(
+                text("""
+                    SELECT ma_phong_kho, ten_thiet_bi, trang_thai_hoat_dong
+                    FROM ThietBiIot
+                    WHERE ma_thiet_bi = :id
+                """),
+                {"id": ma_thiet_bi},
+            )
+        ).mappings().first()
+
+        if dev and dev["trang_thai_hoat_dong"] != "NGUNG_SU_DUNG":
+            await session.execute(
+                text("""
                     UPDATE ThietBiIot
                     SET thoi_gian_hoat_dong_lan_cuoi = GREATEST(COALESCE(thoi_gian_hoat_dong_lan_cuoi, :t), :t),
                         trang_thai_hoat_dong = 'HOAT_DONG'
                     WHERE ma_thiet_bi = :id AND trang_thai_hoat_dong <> 'NGUNG_SU_DUNG'
                 """),
-            {"t": thoi_gian_ghi, "id": ma_thiet_bi},
-        )
-        inserted = (res.rowcount or 0) > 0
+                {"t": thoi_gian_ghi, "id": ma_thiet_bi},
+            )
+
+            if dev["trang_thai_hoat_dong"] == "MAT_KET_NOI":
+                # Hệ thống tự đóng cảnh báo mất kết nối (không có người xử lý), đã sửa đổi từ migration V6
+                now_utc = datetime.now(UTC).replace(tzinfo=None, microsecond=0)
+                await session.execute(
+                    text("""
+                        UPDATE NhatKiCanhBao
+                        SET trang_thai_xu_ly = 'DA_XU_LY',
+                            thoi_gian_xu_ly = :now,
+                            ghi_chu_xu_ly = 'Thiết bị đã gửi dữ liệu trở lại'
+                        WHERE ma_thiet_bi = :id
+                          AND ma_canh_bao = 3
+                          AND ma_rule IS NULL
+                          AND trang_thai_xu_ly <> 'DA_XU_LY'
+                    """),
+                    {"now": now_utc, "id": ma_thiet_bi},
+                )
+                status_changed_payload = {
+                    "ma_thiet_bi": ma_thiet_bi,
+                    "ma_phong_kho": dev["ma_phong_kho"],
+                    "ten_thiet_bi": dev["ten_thiet_bi"],
+                    "trang_thai_hoat_dong": "HOAT_DONG",
+                    "thoi_gian_cap_nhat": now_utc.replace(tzinfo=UTC).isoformat(),
+                }
 
     if inserted:
         await event_bus.publish(
@@ -93,4 +131,8 @@ async def save_telemetry_point(
                 "thoi_gian_ghi": thoi_gian_ghi.replace(tzinfo=UTC).isoformat(),
             },
         )
+
+    if status_changed_payload:
+        await event_bus.publish("device.status_changed", status_changed_payload)
+
     return inserted

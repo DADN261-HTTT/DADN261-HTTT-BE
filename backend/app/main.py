@@ -16,11 +16,17 @@ from app.configuration import config
 from app.database import get_session
 from app.iot_gateway import iot_gateway
 
+from app import auth, devices, messages, realtime, storage_rooms, users, warehouses
+from app.device_monitor import device_monitor
+
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     await iot_gateway.start()  # bắt đầu nghe Adafruit IO khi backend khởi động
+    device_monitor.start()
     yield
+    device_monitor.stop()
     await iot_gateway.stop()  # dừng gọn khi tắt backend
 
 
@@ -38,7 +44,9 @@ app.include_router(auth.router)
 app.include_router(storage_rooms.router)
 app.include_router(realtime.router)
 app.include_router(devices.router)
-
+app.include_router(warehouses.router)
+app.include_router(users.router)
+app.include_router(messages.router)
 
 @app.get("/api/health", tags=["System"])
 async def suc_khoe(session: AsyncSession = Depends(get_session)):
