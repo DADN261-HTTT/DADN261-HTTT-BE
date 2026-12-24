@@ -71,7 +71,7 @@ async def _validate_rooms_in_scope(session: AsyncSession, user: dict, room_ids: 
     allowed = set(await get_room_ids(session, user))
     invalid = set(room_ids) - allowed
     if invalid:
-        raise HTTPException(400, f"Phòng kho không hợp lệ hoặc ngoài phạm vi: {sorted(invalid)}")
+        raise HTTPException(400, f"Storage rooms not found or out of scope: {sorted(invalid)}")
 
 
 @router.get("/roles")
@@ -95,7 +95,7 @@ async def list_subordinates(
 ):
     """UC07: Danh sách nhân viên cấp dưới thuộc phạm vi quản lý."""
     if user["role"] == OPERATOR:
-        raise HTTPException(403, "Nhân viên vận hành không có quyền xem danh sách nhân sự")
+        raise HTTPException(403, "Operators cannot view the staff list")
 
     sub_ids = await _get_subordinate_ids(session, user)
     if not sub_ids:
@@ -121,7 +121,7 @@ async def get_user_detail(
 ):
     """Chi tiết một nhân viên cấp dưới kèm phạm vi phòng kho."""
     if target_id != user["user_id"] and target_id not in await _get_subordinate_ids(session, user):
-        raise HTTPException(404, "Không tìm thấy người dùng")
+        raise HTTPException(404, "User not found")
 
     row = (
         await session.execute(
@@ -136,7 +136,7 @@ async def get_user_detail(
         )
     ).mappings().first()
     if row is None:
-        raise HTTPException(404, "Không tìm thấy người dùng")
+        raise HTTPException(404, "User not found")
 
     room_ids = await get_room_ids(session, {"user_id": target_id, "role": row["ma_vai_tro"]})
     return {**dict(row), "ds_ma_phong_kho": room_ids}
@@ -150,7 +150,7 @@ async def create_user(
 ):
     """Tạo tài khoản mới và cấp phạm vi phòng kho (UC02-A1)."""
     if user["role"] != OWNER:
-        raise HTTPException(403, "Chỉ chủ doanh nghiệp mới có quyền tạo tài khoản")
+        raise HTTPException(403, "Only business owners can create accounts")
 
     exists = (
         await session.execute(
@@ -159,13 +159,13 @@ async def create_user(
         )
     ).first()
     if exists:
-        raise HTTPException(409, "Thông tin đăng nhập đã tồn tại")
+        raise HTTPException(409, "Login name already exists")
 
     if body.ds_ma_phong_kho:
         if body.ma_vai_tro != OPERATOR:
             raise HTTPException(
                 400,
-                "Chỉ gán ds_ma_phong_kho khi tạo Nhân viên vận hành; Quản lý kho được gán trực tiếp ở phòng kho",
+                "ds_ma_phong_kho is only for operators; assign managers on the storage room instead",
             )
         await _validate_rooms_in_scope(session, user, body.ds_ma_phong_kho)
 
@@ -210,10 +210,10 @@ async def update_user(
 ):
     """Cập nhật tên, vai trò hoặc phân công phòng kho của nhân viên cấp dưới."""
     if user["role"] != OWNER:
-        raise HTTPException(403, "Chỉ chủ doanh nghiệp mới có quyền sửa tài khoản")
+        raise HTTPException(403, "Only business owners can edit accounts")
 
     if target_id not in await _get_subordinate_ids(session, user):
-        raise HTTPException(404, "Không tìm thấy người dùng trong phạm vi quản lý")
+        raise HTTPException(404, "User not found")
 
     current = (
         await session.execute(
@@ -222,7 +222,7 @@ async def update_user(
         )
     ).first()
 
-    updates = body.model_dump(exclude_unset=True)
+    updates = body.model_dump(exclude_unset=True, exclude_none=True)
     new_rooms = updates.pop("ds_ma_phong_kho", None)
     target_role = updates.get("ma_vai_tro", current.ma_vai_tro)
 
@@ -236,7 +236,7 @@ async def update_user(
                 )
             ).first()
             if in_use:
-                raise HTTPException(409, "Người dùng đang phụ trách phòng kho, không thể đổi vai trò")
+                raise HTTPException(409, "User manages a storage room; cannot change role")
         elif current.ma_vai_tro == OPERATOR:
             in_use = (
                 await session.execute(
@@ -245,7 +245,7 @@ async def update_user(
                 )
             ).first()
             if in_use:
-                raise HTTPException(409, "Người dùng đang được phân công tại phòng kho, không thể đổi vai trò")
+                raise HTTPException(409, "User is assigned to a storage room; cannot change role")
 
     if updates:
         set_clauses = ", ".join(f"{col} = :{col}" for col in updates)
@@ -255,7 +255,7 @@ async def update_user(
 
     if new_rooms is not None:
         if target_role != OPERATOR:
-            raise HTTPException(400, "Chỉ Nhân viên vận hành mới được phân công vào NhanVienLamViec")
+            raise HTTPException(400, "Only operators can be assigned to storage rooms here")
         await _validate_rooms_in_scope(session, user, new_rooms)
         await session.execute(
             text("DELETE FROM NhanVienLamViec WHERE ma_nhan_vien = :id"),
@@ -279,11 +279,11 @@ async def lock_user(
 ):
     """UC02-A4: 'Xóa' tài khoản bằng cách khóa (trang_thai_tai_khoan = BI_KHOA)."""
     if user["role"] != OWNER:
-        raise HTTPException(403, "Chỉ chủ doanh nghiệp mới có quyền khóa tài khoản")
+        raise HTTPException(403, "Only business owners can lock accounts")
     if target_id == user["user_id"]:
-        raise HTTPException(400, "Không thể tự khóa tài khoản của chính mình")
+        raise HTTPException(400, "Cannot lock your own account")
     if target_id not in await _get_subordinate_ids(session, user):
-        raise HTTPException(404, "Không tìm thấy người dùng trong phạm vi quản lý")
+        raise HTTPException(404, "User not found")
 
     await session.execute(
         text("UPDATE NguoiDung SET trang_thai_tai_khoan = 'BI_KHOA' WHERE ma_nguoi_dung = :id"),
@@ -301,9 +301,9 @@ async def unlock_user(
 ):
     """Mở khóa tài khoản đã bị khóa."""
     if user["role"] != OWNER:
-        raise HTTPException(403, "Chỉ chủ doanh nghiệp mới có quyền mở khóa tài khoản")
+        raise HTTPException(403, "Only business owners can unlock accounts")
     if target_id not in await _get_subordinate_ids(session, user):
-        raise HTTPException(404, "Không tìm thấy người dùng trong phạm vi quản lý")
+        raise HTTPException(404, "User not found")
 
     await session.execute(
         text("UPDATE NguoiDung SET trang_thai_tai_khoan = 'HOAT_DONG' WHERE ma_nguoi_dung = :id"),
@@ -323,8 +323,11 @@ async def reset_password(
     """UC11-A2: Đặt lại mật khẩu cho nhân viên cấp dưới (hoặc chính mình)."""
     is_self = target_id == user["user_id"]
     if not is_self:
-        if user["role"] != OWNER or target_id not in await _get_subordinate_ids(session, user):
-            raise HTTPException(403, "Bạn không có quyền đặt lại mật khẩu cho tài khoản này")
+        # Ngoài phạm vi trả 404 như các API khác; trong phạm vi nhưng không phải chủ thì 403
+        if target_id not in await _get_subordinate_ids(session, user):
+            raise HTTPException(404, "User not found")
+        if user["role"] != OWNER:
+            raise HTTPException(403, "Only business owners can reset other users' passwords")
 
     await session.execute(
         text("UPDATE NguoiDung SET mat_khau = :pw WHERE ma_nguoi_dung = :id"),

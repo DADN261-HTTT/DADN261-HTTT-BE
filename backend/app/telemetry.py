@@ -11,7 +11,7 @@ from app.event_bus import event_bus
 
 
 def parse_utc_timestamp(created_at: str) -> datetime:
-    """Chuyển chuỗi ISO timestamp (ví dụ từ Adafruit IO created_at) về UTC datetime (độ phân giải ms)."""
+    """Chuyển chuỗi ISO timestamp (ví dụ created_at của Adafruit IO) về UTC không kèm múi giờ, cắt về giây."""
     dt = datetime.fromisoformat(created_at)
     if dt.tzinfo is not None:
         dt = dt.astimezone(UTC).replace(tzinfo=None)
@@ -98,6 +98,7 @@ async def save_telemetry_point(
             )
 
             if dev["trang_thai_hoat_dong"] == "MAT_KET_NOI":
+                # Hệ thống tự đóng cảnh báo mất kết nối (không có người xử lý), đã sửa đổi từ migration V6
                 now_utc = datetime.now(UTC).replace(tzinfo=None, microsecond=0)
                 await session.execute(
                     text("""
@@ -107,6 +108,7 @@ async def save_telemetry_point(
                             ghi_chu_xu_ly = 'Thiết bị đã gửi dữ liệu trở lại'
                         WHERE ma_thiet_bi = :id
                           AND ma_canh_bao = 3
+                          AND ma_rule IS NULL
                           AND trang_thai_xu_ly <> 'DA_XU_LY'
                     """),
                     {"now": now_utc, "id": ma_thiet_bi},

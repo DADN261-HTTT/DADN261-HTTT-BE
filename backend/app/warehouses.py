@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import MANAGER, OWNER, get_current_user
@@ -78,7 +78,7 @@ async def get_warehouse(
 ):
     """Chi tiết một nhà kho kèm danh sách phòng kho trực thuộc (cây Nhà kho -> Phòng kho)."""
     if warehouse_id not in await _get_accessible_warehouse_ids(session, user):
-        raise HTTPException(404, "Không tìm thấy nhà kho")
+        raise HTTPException(404, "Warehouse not found")
 
     wh = (
         await session.execute(
@@ -131,7 +131,7 @@ async def create_warehouse(
 ):
     """Chỉ Chủ doanh nghiệp được tạo nhà kho mới."""
     if user["role"] != OWNER:
-        raise HTTPException(403, "Chỉ chủ doanh nghiệp mới có quyền tạo nhà kho")
+        raise HTTPException(403, "Only business owners can create warehouses")
 
     result = await session.execute(
         text("""
@@ -149,7 +149,11 @@ async def create_warehouse(
 
     row = (
         await session.execute(
-            text("SELECT ma_nha_kho, ma_chu_doanh_nghiep, ten_nha_kho, vi_tri_nha_kho FROM NhaKho WHERE ma_nha_kho = :id"),
+            text("""
+                SELECT ma_nha_kho, ma_chu_doanh_nghiep, ten_nha_kho, vi_tri_nha_kho
+                FROM NhaKho
+                WHERE ma_nha_kho = :id
+            """),
             {"id": new_id},
         )
     ).mappings().one()
@@ -165,7 +169,7 @@ async def update_warehouse(
 ):
     """Chỉ Chủ doanh nghiệp sở hữu mới được cập nhật nhà kho."""
     if user["role"] != OWNER:
-        raise HTTPException(403, "Chỉ chủ doanh nghiệp mới có quyền sửa nhà kho")
+        raise HTTPException(403, "Only business owners can edit warehouses")
 
     existing = (
         await session.execute(
@@ -174,11 +178,11 @@ async def update_warehouse(
         )
     ).first()
     if existing is None:
-        raise HTTPException(404, "Không tìm thấy nhà kho")
+        raise HTTPException(404, "Warehouse not found")
 
-    updates = body.model_dump(exclude_unset=True)
+    updates = body.model_dump(exclude_unset=True, exclude_none=True)
     if not updates:
-        raise HTTPException(400, "Không có trường nào để cập nhật")
+        raise HTTPException(400, "No fields to update")
 
     set_clauses = ", ".join(f"{col} = :{col}" for col in updates)
     params = {k: v.strip() if isinstance(v, str) else v for k, v in updates.items()}
@@ -189,7 +193,11 @@ async def update_warehouse(
 
     row = (
         await session.execute(
-            text("SELECT ma_nha_kho, ma_chu_doanh_nghiep, ten_nha_kho, vi_tri_nha_kho FROM NhaKho WHERE ma_nha_kho = :id"),
+            text("""
+                SELECT ma_nha_kho, ma_chu_doanh_nghiep, ten_nha_kho, vi_tri_nha_kho
+                FROM NhaKho
+                WHERE ma_nha_kho = :id
+            """),
             {"id": warehouse_id},
         )
     ).mappings().one()
@@ -204,7 +212,7 @@ async def delete_warehouse(
 ):
     """Chỉ Chủ doanh nghiệp sở hữu được xóa nhà kho; chặn nếu vẫn còn phòng kho."""
     if user["role"] != OWNER:
-        raise HTTPException(403, "Chỉ chủ doanh nghiệp mới có quyền xóa nhà kho")
+        raise HTTPException(403, "Only business owners can delete warehouses")
 
     existing = (
         await session.execute(
@@ -213,7 +221,7 @@ async def delete_warehouse(
         )
     ).first()
     if existing is None:
-        raise HTTPException(404, "Không tìm thấy nhà kho")
+        raise HTTPException(404, "Warehouse not found")
 
     room_count = (
         await session.execute(
@@ -222,7 +230,7 @@ async def delete_warehouse(
         )
     ).scalar_one()
     if room_count > 0:
-        raise HTTPException(409, "Không thể xóa nhà kho vì vẫn còn phòng kho trực thuộc")
+        raise HTTPException(409, "Cannot delete a warehouse that still has storage rooms")
 
     await session.execute(text("DELETE FROM NhaKho WHERE ma_nha_kho = :id"), {"id": warehouse_id})
     await session.commit()
