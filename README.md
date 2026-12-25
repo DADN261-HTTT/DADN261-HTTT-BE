@@ -2,19 +2,32 @@
 
 Backend viết bằng **FastAPI** (Python 3.12), đọc và ghi dữ liệu trên MySQL. Cấu trúc bảng do **Flyway** quản lý (thư mục `database/` ở gốc repo); backend không tạo hay sửa bảng.
 
-README này mô tả các phần **đã hoàn thiện đến hết buổi demo 28/11/2026**. Phần tạm thời dùng riêng cho buổi demo (gửi dữ liệu giả, tự đánh dấu mất kết nối) đã được thay bằng phiên bản chính thức do thành viên khác hiện thực, nên không mô tả ở đây.
-
 ## Đã hoàn thiện
 
 | Nhiệm vụ | Nội dung | File |
 |---|---|---|
 | 8 | Thu nhận dữ liệu cảm biến từ Adafruit IO: MQTT tức thời, REST đọc bù, chống trùng, cập nhật lần hoạt động cuối | `iot_gateway.py`, `telemetry.py` |
 | 9 | Đẩy dữ liệu mới lên web qua WebSocket theo từng phòng, kiểm tra phạm vi truy cập; 8 ca kiểm thử tay đều đạt | `event_bus.py`, `realtime.py` |
+| 12 | Xác thực tạm thời qua `X-User-Id`, phạm vi phòng theo vai trò, phạm vi nhắn tin theo tổ chức | `auth.py`, `messages.py` |
+| 13 | Quản lý cấu trúc kho: nhà kho và phòng kho (danh sách, chi tiết, tạo, sửa, xóa; chặn xóa khi còn thiết bị hoặc nhân viên) | `warehouses.py`, `storage_rooms.py` |
+| 14 | Quản lý thiết bị: loại thiết bị, đăng ký, cập nhật (chuyển phòng, thay bo mạch), ngừng sử dụng, dùng lại | `device_management.py` |
+| 15 | Quản lý người dùng và vai trò: danh sách cấp dưới, tạo tài khoản, sửa, khóa/mở khóa, đặt lại mật khẩu | `users.py` |
+| 17.1 | Tự chuyển thiết bị sang `MAT_KET_NOI` và tạo cảnh báo khi quá ngưỡng không gửi dữ liệu; tự đóng cảnh báo khi thiết bị gửi lại | `device_monitor.py`, `telemetry.py`, migration V5, V6 |
 | 19 | API danh sách phòng, dashboard phòng 24 giờ, danh sách thiết bị, chi tiết thiết bị, lịch sử bản ghi có lọc thời gian | `storage_rooms.py`, `devices.py` |
-| – | Xác thực tạm thời qua `X-User-Id` và phạm vi phòng theo vai trò | `auth.py` |
-| – | Frontend (repo `fresh-food-storage-frontend`) đã nối toàn bộ API và WebSocket ở trên | – |
+| 21 | Tin nhắn nội bộ: gửi (có thể đính kèm cảnh báo), hộp thư đến/đã gửi, đánh dấu đã nhận, xác nhận | `messages.py` |
+| – | Tạo tài khoản chủ doanh nghiệp đầu tiên bằng dòng lệnh | `create_owner.py` |
+| – | Frontend (repo `fresh-food-storage-frontend`) đã nối các API phòng, thiết bị và WebSocket | – |
 
-Chưa có: đăng nhập JWT, lệnh điều khiển thiết bị, cảnh báo, đọc feed `phan-hoi`/`trang-thai`, báo cáo (mục "Hạn chế" và "Việc tiếp theo").
+Chưa có:
+
+- Đăng nhập JWT.
+- Lệnh điều khiển thiết bị.
+- API xem và xử lý cảnh báo.
+- Đọc feed `phan-hoi` và `trang-thai`; tự nghe feed của thiết bị mới đăng ký (nhiệm vụ 14.1–14.3).
+- WebSocket theo người dùng (để đẩy tin nhắn và trạng thái thiết bị).
+- Báo cáo.
+
+Xem thêm mục "Hạn chế hiện tại" và "Việc tiếp theo".
 
 ## Cấu trúc
 
@@ -22,16 +35,22 @@ Chưa có: đăng nhập JWT, lệnh điều khiển thiết bị, cảnh báo, 
 backend/
 ├── app/
 │   ├── __init__.py
-│   ├── main.py            # tạo ứng dụng, CORS, gắn router, khởi động/dừng iot_gateway, endpoint sức khỏe
+│   ├── main.py            # tạo ứng dụng, CORS, gắn router, khởi động/dừng iot_gateway và device_monitor, endpoint sức khỏe
 │   ├── configuration.py   # đọc cấu hình từ .env
 │   ├── database.py        # kết nối MySQL, cấp phiên CSDL cho mỗi request
-│   ├── auth.py            # người dùng hiện tại, phạm vi phòng kho theo vai trò
-│   ├── storage_rooms.py   # danh sách phòng kho, dashboard phòng (bản ghi 24 giờ)
+│   ├── auth.py            # người dùng hiện tại, phạm vi phòng kho theo vai trò, GET /api/users/me
+│   ├── storage_rooms.py   # phòng kho: danh sách, dashboard 24 giờ, chi tiết, tạo, sửa, xóa
 │   ├── devices.py         # danh sách thiết bị theo phòng, chi tiết thiết bị, bản ghi của thiết bị
+│   ├── device_management.py # loại thiết bị, đăng ký, cập nhật, ngừng sử dụng, dùng lại thiết bị
+│   ├── users.py           # vai trò, người dùng cấp dưới, tạo/sửa/khóa tài khoản, đặt lại mật khẩu
+│   ├── warehouses.py      # nhà kho: danh sách, chi tiết, tạo, sửa, xóa
+│   ├── messages.py        # tin nhắn nội bộ, danh sách liên hệ, đính kèm cảnh báo
 │   ├── event_bus.py       # EventBus nội bộ (mẫu Observer)
-│   ├── telemetry.py       # lưu dữ liệu cảm biến, chống trùng, phát sự kiện "dữ liệu mới"
+│   ├── telemetry.py       # lưu dữ liệu cảm biến, chống trùng, đưa thiết bị về HOAT_DONG, phát sự kiện
 │   ├── iot_gateway.py     # kết nối Adafruit IO: MQTT tức thời + REST đọc bù
-│   └── realtime.py        # WebSocket đẩy dữ liệu mới lên dashboard theo từng phòng
+│   ├── device_monitor.py  # tác vụ định kỳ 60 giây: phát hiện thiết bị mất kết nối
+│   ├── realtime.py        # WebSocket đẩy dữ liệu mới lên dashboard theo từng phòng
+│   └── create_owner.py    # dòng lệnh tạo tài khoản chủ doanh nghiệp đầu tiên
 ├── dev_server.py          # chạy backend trên Windows/khi debug (xem mục "Chạy trên Windows")
 ├── requirements.txt       # thư viện khi chạy
 ├── requirements-dev.txt   # thêm pytest, ruff
@@ -40,23 +59,27 @@ backend/
 └── .env                   # cấu hình thật, có mật khẩu và khóa (KHÔNG commit)
 ```
 
-Luồng dữ liệu cảm biến:
+Luồng dữ liệu cảm biến và trạng thái thiết bị:
 
 ```
 GHI (tác vụ nền, liên tục)
-  Bo ESP32 ─► Adafruit IO ─MQTT/REST đọc bù─► iot_gateway ─► telemetry ─► BangGhiDuLieu
+  Bo ESP32 ─► Adafruit IO ─MQTT/REST đọc bù─► iot_gateway ─► telemetry ─► BangGhiDuLieu, ThietBiIot (HOAT_DONG)
                                                                   │ lưu xong, có điểm mới
                                                                   ▼
                                              event_bus ("telemetry.created") ─► realtime ─WebSocket─► trình duyệt
+
+KIỂM TRA MẤT KẾT NỐI (mỗi 60 giây)
+  device_monitor ─► ThietBiIot (MAT_KET_NOI) + NhatKiCanhBao (loại 3) ─► event_bus ("device.status_changed")
+
 ĐỌC (khi người dùng mở màn hình)
-  Trình duyệt ─REST─► storage_rooms / devices ─► đọc BangGhiDuLieu, ThietBiIot...
+  Trình duyệt ─REST─► storage_rooms / devices / device_management / users / warehouses / messages ─► MySQL
 ```
 
 CSDL là nguồn dữ liệu chuẩn: REST trả "toàn bộ đến hiện tại", WebSocket bổ sung "phần mới từ giờ trở đi". WebSocket không ghi gì vào CSDL.
 
 ## Cài đặt và chạy
 
-Yêu cầu: MySQL trong Docker đang chạy và đã migrate (`docker compose run --rm flyway migrate`). Chạy các lệnh dưới đây trong thư mục `backend/`:
+Yêu cầu: MySQL trong Docker đang chạy và đã migrate đến **V6** (`docker compose run --rm flyway migrate`, kiểm tra bằng `flyway info`). Chạy các lệnh dưới đây trong thư mục `backend/`:
 
 ```powershell
 py -3.12 -m venv venv
@@ -68,12 +91,24 @@ uvicorn app.main:app --reload
 
 Những lần sau chỉ cần: mở terminal ở thư mục `backend/`, chạy `.\venv\Scripts\activate` (đầu dòng lệnh có `(venv)`), rồi `uvicorn app.main:app --reload`. Lệnh `uvicorn` chỉ có trong venv, nên chạy ở thư mục khác hoặc chưa kích hoạt venv sẽ báo `uvicorn is not recognized`.
 
+Sau khi pull các module giai đoạn 2, chạy lại `pip install -r requirements-dev.txt` để cài thêm `APScheduler` (cho `device_monitor.py`), `bcrypt` (băm mật khẩu) và `httpx`.
+
 Thứ tự khi chạy cùng frontend: MySQL (`docker compose up -d mysql` ở gốc repo) → backend → frontend (`npm run dev` trong repo frontend).
 
 - Tài liệu API tự sinh: http://127.0.0.1:8000/docs (không hiển thị WebSocket).
 - Kiểm tra code: `ruff check app --fix` và `ruff format app`.
-- Chỉ chạy **một worker** (không dùng `--workers`); nhiều worker sẽ nhận trùng tin MQTT.
+- Chỉ chạy **một worker** (không dùng `--workers`); nhiều worker sẽ nhận trùng tin MQTT và chạy trùng `device_monitor`.
 - Python **3.12 trở lên** (`dev_server.py` cần `asyncio.run(..., loop_factory=...)`).
+
+### Tạo tài khoản chủ doanh nghiệp đầu tiên
+
+API `POST /api/users` chỉ cho chủ doanh nghiệp tạo quản lý kho và nhân viên, nên tài khoản chủ doanh nghiệp đầu tiên của một bản triển khai mới được tạo bằng dòng lệnh. Trong thư mục `backend/`, đã kích hoạt venv:
+
+```powershell
+python -m app.create_owner
+```
+
+Chương trình hỏi họ tên, thông tin đăng nhập, mật khẩu (nhập hai lần, tối thiểu 6 ký tự, không hiện khi gõ). Mật khẩu được lưu dạng băm bcrypt, và chương trình báo lỗi nếu thông tin đăng nhập đã tồn tại. Lệnh này chỉ chạy được trên máy có `backend/.env` trỏ tới CSDL, không có endpoint tương ứng. Dữ liệu mẫu đã có sẵn hai chủ doanh nghiệp (`X-User-Id` 1 và 2), nên khi phát triển không cần chạy lệnh này.
 
 ### Chạy trên Windows
 
@@ -124,6 +159,8 @@ Chọn Python của `backend\venv` (`Ctrl+Shift+P` → **Python: Select Interpre
 | `AIO_FEED_PHAN_HOI` | `phan-hoi` | Feed bo mạch xác nhận lệnh (nhiệm vụ 10) |
 | `AIO_FEED_TRANG_THAI` | `trang-thai` | Feed trạng thái bo mạch (nhiệm vụ 14.3) |
 
+Ngưỡng thời gian mất kết nối không nằm trong `.env`, mà lấy từ CSDL (rule `CANH_BAO_MAT_KET_NOI`, xem mục "Trạng thái thiết bị và cảnh báo mất kết nối").
+
 ## Các file trong `app/`
 
 - **`configuration.py`**: lớp `Configuration` (pydantic-settings) đọc `.env`. Biến `config` dùng chung cho các file khác.
@@ -131,27 +168,49 @@ Chọn Python của `backend\venv` (`Ctrl+Shift+P` → **Python: Select Interpre
   - `engine` giữ pool kết nối; `pool_pre_ping` giúp tự kết nối lại khi MySQL khởi động lại.
   - `SessionLocal` tạo phiên. Endpoint dùng `get_session()` qua `Depends`; tác vụ nền (không có request) tự mở phiên bằng `SessionLocal()`.
 - **`auth.py`**:
+  - Hằng số vai trò `OWNER = 1` (chủ doanh nghiệp), `MANAGER = 2` (quản lý kho), `OPERATOR = 3` (nhân viên vận hành).
   - `get_current_user()`: xác định người gọi qua header `X-User-Id`. Trả 401 nếu người dùng không tồn tại, 403 nếu tài khoản bị khóa.
-  - `get_room_ids()`: các phòng kho người dùng được truy cập. Chủ doanh nghiệp thấy mọi phòng trong kho mình sở hữu; quản lý kho thấy các phòng mình phụ trách; nhân viên thấy các phòng được phân công.
+  - `get_room_ids()`: các phòng kho người dùng được truy cập. Chủ doanh nghiệp thấy mọi phòng trong kho mình sở hữu; quản lý kho thấy các phòng mình phụ trách (`PhongKho.ma_nguoi_quan_ly`); nhân viên thấy các phòng được phân công (`NhanVienLamViec`).
+  - Endpoint `GET /api/users/me`.
 - **`storage_rooms.py`**:
-  - Endpoint danh sách phòng và dashboard phòng.
-  - `to_json_row()` chuyển dòng kết quả thành `dict` và gắn múi giờ UTC cho giá trị ngày giờ (dùng chung cho `devices.py`).
+  - Endpoint danh sách phòng và dashboard phòng (nhiệm vụ 19).
+  - Endpoint chi tiết, tạo, sửa, xóa phòng kho (nhiệm vụ 13, mục "Phòng kho"); `_validate_manager()` kiểm tra người phụ trách là quản lý kho đang hoạt động.
+  - `to_json_row()` chuyển dòng kết quả thành `dict` và gắn múi giờ UTC cho giá trị ngày giờ (dùng chung cho `devices.py`, `messages.py`).
   - Hằng số `DASHBOARD_HOURS = 24` (khung thời gian của dashboard) và `VALUE_RULE_CODES` (các rule có ngưỡng áp lên giá trị đo).
 - **`devices.py`**:
   - `get_device()`: hàm tiện ích lấy một thiết bị trong phạm vi người dùng, không có hoặc ngoài phạm vi thì trả 404.
   - `to_db_time()`: đổi thời điểm người dùng gửi lên về giờ UTC không kèm múi giờ (dạng CSDL lưu).
   - Endpoint danh sách thiết bị theo phòng, chi tiết thiết bị, bản ghi của thiết bị.
+- **`device_management.py`**: endpoint quản lý thiết bị (mục "Quản lý thiết bị").
+  - `normalize_mac()`: đưa MAC về dạng `AA:BB:CC:DD:EE:FF` để nhiệm vụ 14.3 so khớp với feed `trang-thai`.
+  - `initial_status()`: trạng thái khi đăng ký hoặc dùng lại thiết bị.
+  - `_publish_device_event()`: phát `device.created`, `device.updated`, `device.deactivated`, `device.activated`.
+- **`users.py`**:
+  - `hash_password()`: băm mật khẩu bằng bcrypt (dùng chung cho `create_owner.py`).
+  - `_get_subordinate_ids()`: cấp dưới của người gọi, xác định qua phân công phòng. Chủ doanh nghiệp: quản lý và nhân viên của các phòng trong kho mình sở hữu. Quản lý kho: nhân viên của các phòng mình phụ trách. Nhân viên: không có.
+  - Endpoint vai trò và người dùng (mục "Người dùng và vai trò").
+- **`warehouses.py`**: endpoint nhà kho (mục "Nhà kho"). Phạm vi nhà kho suy ra từ phòng: chủ doanh nghiệp thấy kho mình sở hữu, quản lý và nhân viên thấy kho có phòng mình phụ trách hoặc được phân công.
+- **`messages.py`**:
+  - `get_contact_ids()`: người cùng tổ chức với người gọi (mục "Tin nhắn nội bộ").
+  - `_publish_message_event()`: phát `message.created` và `message.confirmed` lên EventBus.
+  - Endpoint tin nhắn.
 - **`event_bus.py`**: `subscribe(ten_su_kien, ham)` và `publish(ten_su_kien, du_lieu)`. Lỗi của một bộ nhận không làm hỏng luồng thu nhận.
 - **`telemetry.py`**:
   - `get_sensor_feeds()`: các **cảm biến** (loại có `don_vi_do`) chưa ngừng sử dụng và có `feed_key`.
-  - `save_telemetry_point()`: `INSERT IGNORE` vào `BangGhiDuLieu`, cập nhật `thoi_gian_hoat_dong_lan_cuoi` và trạng thái `HOAT_DONG` của thiết bị, rồi phát sự kiện `telemetry.created` nếu là điểm mới.
-- **`iot_gateway.py`**: tác vụ nền chạy suốt thời gian backend hoạt động (xem mục "Thu nhận dữ liệu").
-- **`realtime.py`**: WebSocket theo từng phòng (xem mục "Dữ liệu thời gian thực").
-- **`main.py`**: tạo `app`, bật CORS, gắn router của `auth`, `storage_rooms`, `devices`, `realtime`; gọi `iot_gateway.start()`/`stop()` trong `lifespan`; khai báo `/api/health`.
+  - `save_telemetry_point()`: `INSERT IGNORE` vào `BangGhiDuLieu`, cập nhật `thoi_gian_hoat_dong_lan_cuoi` và đưa thiết bị về `HOAT_DONG` (trừ thiết bị đã ngừng sử dụng). Nếu thiết bị đang `MAT_KET_NOI` thì đóng cảnh báo mất kết nối và phát `device.status_changed`. Cuối cùng phát `telemetry.created` nếu là điểm mới.
+- **`iot_gateway.py`**: tác vụ nền chạy suốt thời gian backend hoạt động (mục "Thu nhận dữ liệu").
+- **`device_monitor.py`**: tác vụ định kỳ dùng APScheduler (mục "Trạng thái thiết bị và cảnh báo mất kết nối"). `device_monitor.start()` và `stop()` là hàm thường, gọi không có `await`. Tạm chỉ xét cảm biến cho tới nhiệm vụ 14.3.
+- **`realtime.py`**: WebSocket theo từng phòng (mục "Dữ liệu thời gian thực").
+- **`create_owner.py`**: dòng lệnh tạo tài khoản chủ doanh nghiệp (mục "Tạo tài khoản chủ doanh nghiệp đầu tiên").
+- **`main.py`**:
+  - Tạo `app`, bật CORS.
+  - Gắn router của `auth`, `storage_rooms`, `devices`, `device_management`, `users`, `warehouses`, `messages`, `realtime`. Router `auth` phải gắn **trước** `users`, nếu không `GET /api/users/me` bị `GET /api/users/{target_id}` bắt trước và trả 422.
+  - Gọi `iot_gateway` và `device_monitor` `start()`/`stop()` trong `lifespan`.
+  - Khai báo `/api/health`.
 
 ## Endpoint
 
-Mọi endpoint REST (trừ `/api/health`) cần header **`X-User-Id`**. Phòng hoặc thiết bị không tồn tại **hoặc ngoài phạm vi** người dùng đều trả **404**.
+Mọi endpoint REST (trừ `/api/health`) cần header **`X-User-Id`**. Đối tượng không tồn tại **hoặc ngoài phạm vi** người dùng đều trả **404**. Đối tượng trong phạm vi nhưng vai trò không đủ quyền thao tác trả **403**.
 
 | Endpoint | Mô tả |
 |---|---|
@@ -162,9 +221,37 @@ Mọi endpoint REST (trừ `/api/health`) cần header **`X-User-Id`**. Phòng h
 | `GET /api/storage-rooms/{room_id}/devices` | Danh sách thiết bị của phòng, thông tin ngắn gọn |
 | `GET /api/devices/{device_id}` | Chi tiết một thiết bị: thông tin đầy đủ, rule đang gán, bản ghi mới nhất |
 | `GET /api/devices/{device_id}/readings` | Bản ghi thô của một cảm biến, lọc theo khoảng thời gian |
+| `GET /api/storage-rooms/{room_id}` | Chi tiết phòng kho kèm người quản lý |
+| `POST /api/storage-rooms` | Tạo phòng kho trong nhà kho mình sở hữu (chủ doanh nghiệp) |
+| `PUT /api/storage-rooms/{room_id}` | Sửa phòng kho (chủ doanh nghiệp; quản lý kho sửa phòng mình phụ trách, không đổi người quản lý) |
+| `DELETE /api/storage-rooms/{room_id}` | Xóa phòng kho không còn thiết bị và nhân viên (chủ doanh nghiệp) |
+| `GET /api/device-types` | Các loại thiết bị (để chọn khi đăng ký) |
+| `POST /api/devices` | Đăng ký thiết bị vào một phòng (chủ doanh nghiệp) |
+| `PUT /api/devices/{device_id}` | Sửa tên, vị trí, chuyển phòng, thay bo mạch (chủ doanh nghiệp) |
+| `DELETE /api/devices/{device_id}` | Ngừng sử dụng thiết bị, giữ lịch sử (chủ doanh nghiệp) |
+| `PATCH /api/devices/{device_id}/activate` | Dùng lại thiết bị đã ngừng sử dụng (chủ doanh nghiệp) |
+| `GET /api/roles` | Danh sách vai trò |
+| `GET /api/users` | Người dùng cấp dưới (mục "Người dùng và vai trò") |
+| `GET /api/users/{target_id}` | Chi tiết chính mình hoặc một người cấp dưới, kèm phòng kho |
+| `POST /api/users` | Tạo quản lý kho hoặc nhân viên (chủ doanh nghiệp) |
+| `PUT /api/users/{target_id}` | Sửa tên, vai trò, phân công phòng (chủ doanh nghiệp) |
+| `DELETE /api/users/{target_id}` | Khóa tài khoản (chủ doanh nghiệp) |
+| `PATCH /api/users/{target_id}/unlock` | Mở khóa tài khoản (chủ doanh nghiệp) |
+| `POST /api/users/{target_id}/reset-password` | Đặt lại mật khẩu của chính mình, hoặc của cấp dưới (chủ doanh nghiệp) |
+| `GET /api/warehouses` | Nhà kho trong phạm vi, kèm số phòng kho |
+| `GET /api/warehouses/{warehouse_id}` | Chi tiết nhà kho kèm các phòng trong phạm vi |
+| `POST /api/warehouses` | Tạo nhà kho (chủ doanh nghiệp) |
+| `PUT /api/warehouses/{warehouse_id}` | Sửa nhà kho (chủ doanh nghiệp sở hữu) |
+| `DELETE /api/warehouses/{warehouse_id}` | Xóa nhà kho không còn phòng (chủ doanh nghiệp sở hữu) |
+| `GET /api/messages/contacts` | Người có thể nhắn tin (cùng tổ chức) |
+| `POST /api/messages` | Gửi tin nhắn, có thể đính kèm cảnh báo |
+| `GET /api/messages` | Hộp thư đến, đã gửi hoặc tất cả |
+| `GET /api/messages/{message_id}` | Chi tiết tin nhắn (người gửi hoặc người nhận) |
+| `PATCH /api/messages/{message_id}/receive` | Người nhận đánh dấu đã nhận |
+| `PATCH /api/messages/{message_id}/confirm` | Người nhận xác nhận đã đọc/xử lý |
 | `WS /api/ws/storage-rooms/{room_id}?user_id=` | Nhận dữ liệu mới của các thiết bị trong phòng (mục "Dữ liệu thời gian thực") |
 
-> **TẠM THỜI:** header `X-User-Id` và tham số `?user_id=` chỉ dùng khi phát triển, vì ai cũng có thể khai mã bất kỳ. Nhiệm vụ 6 thay bằng đăng nhập JWT: REST dùng `Authorization: Bearer <token>`, WebSocket dùng `?token=<JWT>` (nhiệm vụ 6.1).
+> **TẠM THỜI:** header `X-User-Id` và tham số `?user_id=` chỉ dùng khi phát triển, vì ai cũng có thể khai mã bất kỳ. Nhiệm vụ 6 thay bằng đăng nhập JWT: REST dùng `Authorization: Bearer <token>`, WebSocket dùng `?token=<JWT>` (nhiệm vụ 6.1). Mật khẩu đã được băm bcrypt từ bây giờ để dùng được cho đăng nhập sau này.
 
 ### `GET /api/storage-rooms`
 
@@ -251,9 +338,189 @@ Khung thời gian **cố định 24 giờ gần nhất** (`DASHBOARD_HOURS`), kh
 - Lỗi: 400 khi thiết bị là thiết bị điều khiển (`This device has no readings`) hoặc `start` sau `end`; 422 khi `limit` ngoài khoảng hoặc thời gian sai định dạng (để trống ô thay vì gõ `null`).
 - Ví dụ: `/api/devices/1/readings?limit=50`, `/api/devices/1/readings?start=2026-11-24T00:00:00Z&end=2026-11-25T00:00:00Z&limit=1000`. Khi tự ghép URL, dấu `+` trong múi giờ (`+07:00`) phải viết `%2B`; dùng `URLSearchParams` hoặc hậu tố `Z` để tránh.
 
+### Phòng kho
+
+| Endpoint | Chủ doanh nghiệp | Quản lý kho | Nhân viên |
+|---|---|---|---|
+| `GET /storage-rooms/{id}` | Phòng trong kho mình | Phòng mình phụ trách | Phòng được phân công |
+| `POST /storage-rooms` | Trong kho mình sở hữu (kho khác 404) | 403 | 403 |
+| `PUT /storage-rooms/{id}` | Mọi trường | Phòng mình phụ trách, trừ `ma_nguoi_quan_ly` (403) | 403 |
+| `DELETE /storage-rooms/{id}` | Phòng trong kho mình | 403 | 403 |
+
+```json
+{"ma_nha_kho": 1, "ma_nguoi_quan_ly": 3, "ten_phong_kho": "Phòng C1 - Cấp đông hải sản",
+ "vi_tri_phong_kho": "Tầng 1", "thong_tin_phong_kho": "Hải sản đông lạnh"}
+```
+
+- `ma_nguoi_quan_ly` bắt buộc khi tạo; phải là tài khoản quản lý kho chưa bị khóa (400 nếu không).
+- `PUT` không có trường nào thì 400.
+- `DELETE` trả 204; còn thiết bị (kể cả thiết bị đã ngừng sử dụng) hoặc nhân viên được phân công thì 409 (UC01-E2). Chuyển thiết bị sang phòng khác bằng `PUT /api/devices/{id}` trước khi xóa.
+
+### Quản lý thiết bị
+
+Chỉ chủ doanh nghiệp được thao tác (UC01): vai trò khác nhận 403 với thiết bị trong phạm vi; thiết bị hoặc phòng ngoài phạm vi trả 404.
+
+`POST /api/devices`:
+
+```json
+{"ten_thiet_bi": "Nhiệt độ A2", "ma_phan_loai": 1, "ma_phong_kho": 2,
+ "feed_key": "a2-nhiet-do", "dia_chi_mac": "A4:CF:12:3B:5E:02", "vi_tri_trong_phong": "Cửa phòng"}
+```
+
+- `feed_key` duy nhất (409 `Feed key already exists`), chỉ gồm chữ thường, số và dấu `-` (tự đổi sang chữ thường).
+- `dia_chi_mac` là MAC của **bo mạch**, không bắt buộc và không cần duy nhất: các cảm biến và relay trên cùng một bo mạch dùng chung MAC (nhiệm vụ 14.3 cập nhật mọi thiết bị cùng MAC). Nhận `AA:BB:...` hoặc `aa-bb-...`, lưu dạng chữ hoa, dấu `:`.
+- `ma_phan_loai` lấy từ `GET /api/device-types`; không tồn tại thì 400.
+- Trạng thái ban đầu: cảm biến `MAT_KET_NOI`, chưa có `thoi_gian_hoat_dong_lan_cuoi` nên `device_monitor` chưa xét; khi có gói dữ liệu đầu tiên, telemetry chuyển sang `HOAT_DONG`. Thiết bị điều khiển tạm để `HOAT_DONG` cho tới nhiệm vụ 14.3.
+- Cho tới nhiệm vụ 14.1: sau khi đăng ký phải tự tạo feed cùng tên trên io.adafruit.com và **khởi động lại backend** thì mới nhận được dữ liệu.
+
+`PUT /api/devices/{device_id}` nhận `ten_thiet_bi`, `vi_tri_trong_phong`, `ma_phong_kho`, `dia_chi_mac`:
+
+- Không gửi hoặc gửi `null` là không đổi; không có trường nào thì 400.
+- `feed_key` và `ma_phan_loai` không sửa được (gửi lên bị 422), vì lịch sử bản ghi gắn với feed và loại thiết bị.
+- Đổi `dia_chi_mac` là thay bo mạch hỏng (UC01-A1): giữ nguyên lịch sử, `dung_luong_pin` về `null` cho tới khi bo mạch mới báo pin.
+- Chuyển phòng: phòng mới phải trong phạm vi; lịch sử bản ghi đi theo thiết bị.
+
+`DELETE /api/devices/{device_id}` không xóa dòng mà đặt `NGUNG_SU_DUNG`, đồng thời đóng cảnh báo mất kết nối (không có rule) đang mở của thiết bị, người xử lý là người gọi. Cảnh báo có rule giữ nguyên. `PATCH .../activate` đưa thiết bị về trạng thái như khi mới đăng ký. Gọi lại khi thiết bị đã ở đúng trạng thái thì không đổi gì và không phát sự kiện.
+
+Mỗi thao tác thành công phát `device.created`, `device.updated` (kèm `ma_phong_kho_cu`), `device.deactivated` hoặc `device.activated` lên EventBus (mục "Sự kiện nội bộ").
+
+### Người dùng và vai trò
+
+Quyền theo vai trò:
+
+| Endpoint | Chủ doanh nghiệp | Quản lý kho | Nhân viên |
+|---|---|---|---|
+| `GET /roles` | Được | Được | Được |
+| `GET /users` | Quản lý và nhân viên của các phòng trong kho mình | Nhân viên của các phòng mình phụ trách | 403 |
+| `GET /users/{id}` | Chính mình hoặc cấp dưới | Chính mình hoặc cấp dưới | Chính mình |
+| `POST /users` | Được | 403 | 403 |
+| `PUT`, `DELETE /users/{id}`, `PATCH .../unlock` | Với cấp dưới | 403 | 403 |
+| `POST /users/{id}/reset-password` | Chính mình hoặc cấp dưới | Chính mình; cấp dưới thì 403 | Chính mình |
+
+Ngoài phạm vi (không phải cấp dưới) luôn trả 404 `User not found`, kể cả với chủ doanh nghiệp.
+
+`POST /api/users`:
+
+```json
+{"ten_nguoi_dung": "Nguyễn Văn F", "thong_tin_dang_nhap": "nv.f", "mat_khau": "123456",
+ "ma_vai_tro": 3, "ds_ma_phong_kho": [1, 2]}
+```
+
+- `ma_vai_tro` chỉ nhận `2` (quản lý kho) hoặc `3` (nhân viên). Chủ doanh nghiệp tạo bằng dòng lệnh.
+- `ds_ma_phong_kho` chỉ dùng cho nhân viên; phải là phòng trong phạm vi người gọi. Quản lý kho được gán ở phòng kho (`PhongKho.ma_nguoi_quan_ly`), không gán ở đây.
+- `thong_tin_dang_nhap` từ 3 đến 50 ký tự, không trùng (409 `Login name already exists`). `mat_khau` tối thiểu 6 ký tự, lưu dạng băm bcrypt.
+- **Tài khoản mới chưa gán phòng chưa là cấp dưới của ai**: không hiện trong `GET /users`, không sửa hay khóa được qua API, danh sách liên hệ tin nhắn rỗng. Nên truyền `ds_ma_phong_kho` ngay khi tạo nhân viên.
+
+`PUT /api/users/{id}` nhận `ten_nguoi_dung`, `ma_vai_tro`, `ds_ma_phong_kho` (đều không bắt buộc):
+
+- Trường không gửi hoặc gửi `null` nghĩa là không đổi.
+- `ds_ma_phong_kho` thay toàn bộ phân công cũ, chỉ áp dụng cho nhân viên.
+- Không đổi được vai trò khi người đó còn phụ trách hoặc được phân công phòng (409), khớp với trigger ở migration V2.
+
+`DELETE /api/users/{id}` không xóa dòng mà **khóa** tài khoản (`trang_thai_tai_khoan = BI_KHOA`); không tự khóa chính mình (400). Tài khoản bị khóa nhận 403 ở mọi endpoint.
+
+### Nhà kho
+
+- `GET /api/warehouses`: mọi vai trò, chỉ các kho trong phạm vi; `so_luong_phong_kho` đếm mọi phòng của kho.
+- `GET /api/warehouses/{id}`: `ds_phong_kho` chỉ gồm các phòng trong phạm vi người gọi (quản lý chỉ thấy phòng mình phụ trách, nhân viên chỉ thấy phòng được phân công).
+- `POST`, `PUT`, `DELETE`: chỉ chủ doanh nghiệp (vai trò khác 403), và chỉ với kho mình sở hữu (kho khác 404).
+- `PUT` nhận `ten_nha_kho`, `vi_tri_nha_kho`; gửi `null` là không đổi; không có trường nào để đổi thì 400 `No fields to update`.
+- `DELETE` trả 204; kho còn phòng thì 409 `Cannot delete a warehouse that still has storage rooms`.
+
+### Tin nhắn nội bộ
+
+**Phạm vi nhắn tin** (`get_contact_ids`): chỉ nhắn được cho người **cùng tổ chức**, gồm:
+
+- Chủ doanh nghiệp của các nhà kho liên quan.
+- Quản lý của mọi phòng trong các nhà kho đó.
+- Nhân viên của mọi phòng trong các nhà kho đó.
+
+Với chủ doanh nghiệp, "các nhà kho liên quan" là kho mình sở hữu. Với quản lý và nhân viên, đó là kho chứa các phòng mình phụ trách hoặc được phân công. Người chưa có phòng nào có danh sách liên hệ rỗng.
+
+`POST /api/messages`:
+
+```json
+{"ma_nguoi_nhan": 3, "noi_dung_tin_nhan": "Nhiệt độ phòng A1 vượt ngưỡng, nhờ anh kiểm tra",
+ "ma_nhat_ki_canh_bao": 15, "ma_thiet_bi_canh_bao": 1}
+```
+
+| Trường hợp | Mã |
+|---|---|
+| Gửi cho chính mình | 400 `Cannot send a message to yourself` |
+| Người nhận không tồn tại hoặc ngoài tổ chức | 404 `Recipient not found` (không lộ việc tài khoản có tồn tại) |
+| Người nhận bị khóa | 400 `Recipient account is locked` |
+| Chỉ gửi một trong hai trường cảnh báo | 422 |
+| Cảnh báo không tồn tại hoặc thuộc phòng ngoài phạm vi người gửi | 404 `Attached alert not found` |
+| Người nhận không có quyền xem phòng của cảnh báo | 400 `Recipient cannot access the attached alert` |
+
+Mỗi tin nhắn trả về có dạng:
+
+```json
+{"ma_tin_nhan": 7, "ma_nguoi_gui": 5, "ten_nguoi_gui": "Em", "ma_nguoi_nhan": 3, "ten_nguoi_nhan": "Cường",
+ "ma_nhat_ki_canh_bao": 15, "ma_thiet_bi_canh_bao": 1, "noi_dung_tin_nhan": "...",
+ "thoi_gian_gui": "2026-12-24T08:00:00+00:00", "thoi_gian_nhan": null, "tinh_trang_xac_nhan": 0}
+```
+
+- `GET /api/messages`: tham số `box` = `inbox` (mặc định), `sent` hoặc `all`; `only_unconfirmed=true` chỉ lấy tin chưa xác nhận; `limit` (1 đến 200, mặc định 50), `offset`. Xếp mới trước.
+- `PATCH .../receive`: chỉ người nhận; điền `thoi_gian_nhan` ở lần đầu, gọi lại không đổi gì.
+- `PATCH .../confirm`: chỉ người nhận; đặt `tinh_trang_xac_nhan = 1`, trigger V2 tự điền `thoi_gian_nhan` nếu còn trống. Lần xác nhận đầu tiên phát sự kiện `message.confirmed` để báo cho người gửi.
+- Người gửi xem tin mình đã gửi được xác nhận chưa bằng `GET /api/messages?box=sent` (trường `tinh_trang_xac_nhan`).
+- Xác nhận tin nhắn **không** đóng cảnh báo đính kèm. Việc xử lý cảnh báo (người xử lý, ghi chú) ghi ở `NhatKiCanhBao`, thuộc API cảnh báo (chưa có).
+
+## Trạng thái thiết bị và cảnh báo mất kết nối
+
+`device_monitor.py` chạy mỗi **60 giây**:
+
+1. Đọc ngưỡng từ `RuleEngine.gioi_han_tren` của rule `ma_xu_ly = 'CANH_BAO_MAT_KET_NOI'` (migration V5), tính bằng **giây**. Không có rule hoặc giá trị không hợp lệ thì dùng 300 giây.
+2. Tìm **cảm biến** đang `HOAT_DONG`, có `thoi_gian_hoat_dong_lan_cuoi` khác `NULL` và cũ hơn ngưỡng. Thiết bị điều khiển tạm chưa xét, vì chưa có nguồn báo sống cho tới nhiệm vụ 14.3.
+3. Với mỗi thiết bị:
+   - Chuyển sang `MAT_KET_NOI`.
+   - Tạo một dòng `NhatKiCanhBao` loại `ma_canh_bao = 3`, `ma_rule = NULL`, nếu thiết bị chưa có cảnh báo loại này đang mở. Ràng buộc `UNIQUE` của bảng chỉ áp cho cảnh báo có rule, nên backend tự kiểm tra trùng.
+   - Phát `device.status_changed`.
+
+Khi thiết bị gửi dữ liệu trở lại, `telemetry.save_telemetry_point()` thực hiện:
+
+- Đưa thiết bị về `HOAT_DONG`.
+- Đóng các cảnh báo loại 3 **không có rule** đang mở: `trang_thai_xu_ly = 'DA_XU_LY'`, `thoi_gian_xu_ly` = lúc nhận, `ma_nguoi_dung = NULL`, `ghi_chu_xu_ly = 'Thiết bị đã gửi dữ liệu trở lại'`.
+- Phát `device.status_changed`.
+
+Việc đóng cảnh báo **không có người xử lý** cần CHECK `NhatKiCanhBao_chk_DaXuLy_NguoiXuLy` đã được nới. V5 nới lần đầu (cho cảnh báo loại 3), V6 định nghĩa lại theo `ma_rule`:
+
+- Cảnh báo có rule vẫn bắt buộc có người xử lý như V2.
+- Cảnh báo không có rule (do hệ thống tạo) được đóng mà không có người xử lý.
+- Mọi cảnh báo đã xử lý vẫn phải có `thoi_gian_xu_ly`.
+
+Nếu CSDL chưa migrate tới V5, câu lệnh đóng cảnh báo bị MySQL từ chối (lỗi 3819). Khi đó điểm dữ liệu bị hủy, và `iot_gateway` kết nối lại liên tục.
+
+Liên quan đến nhiệm vụ 14:
+
+- Thiết bị mới đăng ký hoặc vừa dùng lại không bị `device_monitor` đánh dấu ngay: cảm biến ở `MAT_KET_NOI` cho tới gói dữ liệu đầu tiên.
+- Ngừng sử dụng thiết bị đóng luôn cảnh báo mất kết nối đang mở, vì `telemetry` và `device_monitor` không còn xét thiết bị `NGUNG_SU_DUNG`.
+
+Kiểm tra trong Workbench:
+
+```sql
+SELECT ma_nhat_ki_canh_bao, ma_thiet_bi, trang_thai_xu_ly, ma_nguoi_dung,
+       CONVERT_TZ(thoi_gian_phat, '+00:00', '+07:00') AS phat_vn,
+       CONVERT_TZ(thoi_gian_xu_ly, '+00:00', '+07:00') AS xu_ly_vn, ghi_chu_xu_ly
+FROM NhatKiCanhBao WHERE ma_canh_bao = 3 ORDER BY thoi_gian_phat DESC LIMIT 5;
+```
+
+## Sự kiện nội bộ (EventBus)
+
+| Sự kiện | Phát từ | Dữ liệu chính | Đã đến trình duyệt chưa |
+|---|---|---|---|
+| `telemetry.created` | `telemetry.py` | `ma_thiet_bi`, `feed_key`, `gia_tri_thong_so`, `thoi_gian_ghi` | Có, qua WebSocket phòng |
+| `device.status_changed` | `device_monitor.py`, `telemetry.py` | `ma_thiet_bi`, `trang_thai_hoat_dong`… | Chưa (frontend hỏi lại `/devices` mỗi 5 giây) |
+| `message.created` | `messages.py` | Tin nhắn (dạng như REST) | Chưa (cần WebSocket theo người dùng, báo cho người nhận) |
+| `message.confirmed` | `messages.py` | Tin nhắn (dạng như REST) | Chưa (cần WebSocket theo người dùng, báo cho người gửi) |
+| `device.created`, `device.updated`, `device.deactivated`, `device.activated` | `device_management.py` | `ma_thiet_bi`, `feed_key`, `ma_phong_kho`, `la_cam_bien`, `trang_thai_hoat_dong` (`device.updated` thêm `ma_phong_kho_cu`) | Chưa (14.1 và 14.2 sẽ nghe) |
+
+`realtime.py` hiện chỉ nghe `telemetry.created`. Các sự kiện còn lại đã được phát sẵn, để `iot_gateway` (14.1) và WebSocket (14.2) sau này chỉ cần đăng ký nhận.
+
 ## Hướng dẫn cho frontend
 
-Repo `fresh-food-storage-frontend` đã nối các API dưới đây. Cấu hình phía frontend (file `.env.local`, không commit):
+Repo `fresh-food-storage-frontend` đã nối các API phòng, thiết bị và WebSocket. Cấu hình phía frontend (file `.env.local`, không commit):
 
 ```
 VITE_API_BASE_URL=http://localhost:8000/api
@@ -276,6 +543,10 @@ Luồng màn hình và endpoint tương ứng:
 | Chi tiết thiết bị | `GET /api/devices/{device_id}`; với cảm biến thêm `GET /api/devices/{device_id}/readings` (lọc thời gian) |
 | Điều khiển (trong chi tiết thiết bị điều khiển) | `POST /api/devices/{device_id}/commands` (nhiệm vụ 10, **chưa có**, hiện trả 404) |
 | Cảnh báo của phòng | `GET /api/storage-rooms/{room_id}/alerts` (**chưa có**, hiện trả 404) |
+| Quản lý nhân sự (chưa có màn hình) | `GET /api/roles`, `GET/POST /api/users`, `PUT/DELETE /api/users/{id}`, `PATCH /api/users/{id}/unlock` |
+| Quản lý nhà kho, phòng kho (chưa có màn hình) | `GET/POST /api/warehouses`, `GET/PUT/DELETE /api/warehouses/{id}`, `POST /api/storage-rooms`, `GET/PUT/DELETE /api/storage-rooms/{id}` |
+| Quản lý thiết bị (chưa có màn hình) | `GET /api/device-types` (chọn loại), `POST /api/devices`, `PUT /api/devices/{id}`, `DELETE /api/devices/{id}`, `PATCH /api/devices/{id}/activate`; danh sách có cả thiết bị đã ngừng: `GET /api/storage-rooms/{room_id}/devices?include_inactive=true` |
+| Tin nhắn (chưa có màn hình) | `GET /api/messages/contacts` (chọn người nhận), `POST /api/messages`, `GET /api/messages?box=...` (hỏi lại định kỳ cho tới khi có WebSocket theo người dùng), `PATCH .../receive` khi mở tin, `PATCH .../confirm` |
 
 Lưu ý khi làm dashboard phòng:
 
@@ -300,7 +571,7 @@ Quy tắc dữ liệu:
 - **`thoi_gian_ghi` = `created_at` của Adafruit, giờ UTC, cắt về đơn vị giây.** MQTT gửi kèm phần nghìn giây còn REST thì không; cắt về giây để cùng một điểm đo nhận qua hai đường có cùng thời điểm.
 - **Chống trùng:** `UNIQUE(ma_thiet_bi, thoi_gian_ghi)` (migration V4) kết hợp `INSERT IGNORE`.
 - **Giao dịch:** ghi trong `async with SessionLocal() as session, session.begin():`. Thiếu `session.begin()` thì dữ liệu bị hủy khi đóng phiên dù `rowcount = 1`.
-- Tin hoặc điểm dữ liệu không hợp lệ (không phải số, thiếu trường) chỉ bị bỏ qua và ghi log, không làm ngắt kết nối.
+- Tin hoặc điểm dữ liệu không hợp lệ (không phải số, thiếu trường) chỉ bị bỏ qua và ghi log, không làm ngắt kết nối. Lỗi CSDL (ví dụ vi phạm ràng buộc) thì **có** làm ngắt và kết nối lại.
 - **Lưu trữ:** Adafruit IO (gói Free) chỉ giữ mỗi điểm 30 ngày; dữ liệu lâu dài nằm trong MySQL. Backend phải chạy ít nhất một lần trong 30 ngày kể từ khi dữ liệu được gửi để đọc bù kịp.
 
 Log khi chạy bình thường:
@@ -325,6 +596,7 @@ ws://<host>/api/ws/storage-rooms/{room_id}?user_id=<ma_nguoi_dung>
 
 - Bị từ chối khi người dùng không tồn tại, bị khóa, thiếu `user_id`, hoặc phòng ngoài phạm vi. Backend từ chối trước khi bắt tay xong, nên trình duyệt báo mã đóng **1006** và log uvicorn ghi `403 [rejected]`.
 - Chỉ nhận dữ liệu của các thiết bị **thuộc phòng đó tại lúc kết nối**. Thiết bị mới thêm vào phòng cần kết nối lại (sẽ cải thiện ở nhiệm vụ 14.2).
+- Hiện chỉ gửi sự kiện `telemetry.created` (mục "Sự kiện nội bộ").
 - Mỗi tin có dạng (thời gian cùng định dạng với REST):
 
   ```json
@@ -365,16 +637,30 @@ function ketNoi(roomId, userId, ten) {
 | T7 | `t7a = ketNoi(1, 1, "T7a")`, `t7b = ketNoi(1, 1, "T7b")` | `a1-do-am` | Cả hai cùng nhận |
 | T8 | `t7a.close()` | `a1-do-am` | T7a đóng (mã 1005); T7b vẫn nhận; log uvicorn không lỗi |
 
+## Migration liên quan đến backend
+
+Toàn bộ migration nằm ở `database/migration/` (xem README gốc). Các migration backend phụ thuộc trực tiếp:
+
+| Migration | Nội dung | Dùng ở |
+|---|---|---|
+| V4 | `UNIQUE(ma_thiet_bi, thoi_gian_ghi)` trên `BangGhiDuLieu` | Chống trùng trong `telemetry.py` |
+| V5 | Rule `CANH_BAO_MAT_KET_NOI` (ngưỡng mất kết nối, đơn vị giây, mặc định 300); nới CHECK cho cảnh báo loại 3 | `device_monitor.py`, `telemetry.py` |
+| V6 | Định nghĩa lại CHECK `NhatKiCanhBao_chk_DaXuLy_NguoiXuLy` theo `ma_rule`: cảnh báo không có rule được đóng mà không có người xử lý | `telemetry.py` tự đóng cảnh báo mất kết nối |
+
+Không sửa migration đã chạy; thay đổi cấu trúc mới luôn thêm file `V<n>__...sql` mới. Sau V6, ca kiểm thử ràng buộc nào mong đợi lỗi 3819 cho cảnh báo **không có rule** đã xử lý mà thiếu người xử lý cần đổi sang cảnh báo có rule.
+
 ## Quy ước
 
 - **Tiếng Anh:** đường dẫn (chữ thường, nối bằng `-`), tên file, hàm, lớp, tag, thông báo lỗi.
-- **Tiếng Việt:** trường JSON, trùng tên cột CSDL (`ma_phong_kho`, `gia_tri_thong_so`…). Trường tính toán đặt cùng kiểu (`so_luong_thiet_bi`).
+- **Tiếng Việt:** trường JSON, trùng tên cột CSDL (`ma_phong_kho`, `gia_tri_thong_so`…). Trường tính toán đặt cùng kiểu (`so_luong_thiet_bi`, `ds_ma_phong_kho`).
 - **Mỗi file nghiệp vụ** có một router với `prefix="/api"` và một tag riêng.
 - **Thời gian:** CSDL lưu UTC; REST và WebSocket đều trả dạng `...+00:00`, frontend tự đổi sang giờ Việt Nam. Xem giờ Việt Nam trong Workbench: `CONVERT_TZ(thoi_gian_ghi, '+00:00', '+07:00')`.
 - **Khoảng thời gian:** `start <= thoi_gian_ghi <= end` (gồm cả hai mốc) ở mọi endpoint bản ghi.
 - **Cảm biến và thiết bị điều khiển:** thiết bị có `don_vi_do` khác `null` là cảm biến (có bản ghi đo); `null` là thiết bị điều khiển.
-- **SQL:** giá trị luôn truyền qua tham số `:ten`, không ghép chuỗi (chống SQL injection). Chỉ ghép thêm các đoạn SQL cố định viết sẵn trong code. Kiểm tra rỗng bằng `IS NULL`/`IS NOT NULL`, so sánh giá trị bằng `=`/`<>`.
-- **Phạm vi:** mọi endpoint lọc dữ liệu qua `get_room_ids()`. Ngoài phạm vi trả 404, không trả 403, để không lộ dữ liệu của tổ chức khác.
+- **SQL:** giá trị luôn truyền qua tham số `:ten`, không ghép chuỗi (chống SQL injection). Chỉ ghép thêm các đoạn SQL cố định viết sẵn trong code (kể cả tên cột trong `UPDATE`, lấy từ trường của model). Danh sách cho `IN` dùng `bindparam(..., expanding=True)`. Kiểm tra rỗng bằng `IS NULL`/`IS NOT NULL`, so sánh giá trị bằng `=`/`<>`.
+- **Phạm vi:** mọi endpoint lọc dữ liệu qua `get_room_ids()` (hoặc hàm suy ra từ đó: cấp dưới, nhà kho, liên hệ). Ngoài phạm vi trả 404, không trả 403, để không lộ dữ liệu của tổ chức khác. 403 chỉ dùng khi đối tượng nằm trong phạm vi nhưng vai trò không được thao tác.
+- **Cập nhật một phần (`PUT`):** trường không gửi hoặc gửi `null` nghĩa là không đổi.
+- **Sự kiện EventBus** đặt tên `<đối tượng>.<hành động>` (`telemetry.created`, `message.confirmed`), dữ liệu cùng dạng JSON với REST.
 - **Bắt lỗi chung `Exception`** chỉ ở nơi cố ý (vòng kết nối lại, EventBus, gửi WebSocket), kèm `# noqa: BLE001` và lý do.
 
 ## Kiểm tra nhanh (dữ liệu mẫu)
@@ -387,30 +673,48 @@ function ketNoi(roomId, userId, ten) {
 | 5 | nv.em | Nhân viên vận hành | 1, 2 |
 | 10 | nv.khoa | Bị khóa | – (403) |
 
-Ví dụ với `X-User-Id: 1`:
+Ví dụ:
 
-| Gọi | Mong đợi |
-|---|---|
-| `GET /api/storage-rooms/1/readings` | Cảm biến 1, 2, 11 của phòng 1, mỗi cảm biến có `nguong` và `ban_ghi` 24 giờ |
-| `GET /api/storage-rooms/1/devices` | Thiết bị 1, 2, 3, 11, 12 (không có thiết bị 10 đã ngừng sử dụng) |
-| `GET /api/devices/12` | Quạt A1: `don_vi_do: null`, `ban_ghi_moi_nhat: null` |
-| `GET /api/devices/3/readings` | 400 (máy nén không có bản ghi) |
-| `GET /api/storage-rooms/4/readings` | 404 (phòng của chủ doanh nghiệp khác) |
+| `X-User-Id` | Gọi | Mong đợi |
+|---|---|---|
+| 1 | `GET /api/storage-rooms/1/readings` | Cảm biến 1, 2, 11 của phòng 1, mỗi cảm biến có `nguong` và `ban_ghi` 24 giờ |
+| 1 | `GET /api/storage-rooms/1/devices` | Thiết bị 1, 2, 3, 11, 12 (không có thiết bị 10 đã ngừng sử dụng) |
+| 1 | `GET /api/devices/12` | Quạt A1: `don_vi_do: null`, `ban_ghi_moi_nhat: null` |
+| 1 | `GET /api/devices/3/readings` | 400 (máy nén không có bản ghi) |
+| 1 | `GET /api/storage-rooms/4/readings` | 404 (phòng của chủ doanh nghiệp khác) |
+| 1 | `GET /api/messages/contacts` | Người của tổ chức `chu.an`, không có 1 và không có 2 |
+| 5 | `GET /api/messages/contacts` | Có 1 và 3; không có 2 |
+| 5 | `POST /api/messages` gửi cho 2 | 404 `Recipient not found` |
+| 3 | `POST /api/users/5/reset-password` | 403 (quản lý không đặt lại mật khẩu cho người khác) |
+| 1 | `GET /api/warehouses` | Chỉ các kho của `chu.an` |
+| 5 | `GET /api/users` | 403 |
+| 1 | `GET /api/device-types` | Danh sách loại, có `la_cam_bien` |
+| 1 | `POST /api/devices` với `feed_key` `a1-nhiet-do` | 409 (đã có) |
+| 3 | `POST /api/devices` | 403 (chỉ chủ doanh nghiệp) |
+| 1 | `DELETE /api/storage-rooms/1` | 409 (phòng còn thiết bị) |
 
 Thiết bị thật đang dùng feed `a1-nhiet-do` (thiết bị 1), `a1-do-am` (2), `a1-ap-suat` (11). Các feed `a2-*`, `a3-*`, `b1-*` chỉ có trong dữ liệu mẫu.
 
 ## Hạn chế hiện tại
 
-- **Trạng thái thiết bị tự chuyển sang `MAT_KET_NOI`** khi thiết bị ngừng gửi dữ liệu (nhiệm vụ 17.1): đến hết buổi demo chỉ có bản tạm; bản chính thức có ở phiên bản mới, xem mã nguồn và PR tương ứng.
-- **Thiết bị điều khiển (quạt, máy nén) luôn hiện `HOAT_DONG`**, vì chưa đọc tín hiệu của bo mạch qua feed `trang-thai` (nhiệm vụ 14.3).
-- **Danh sách thiết bị của WebSocket** chỉ lấy lúc kết nối (nhiệm vụ 14.2).
+- **`device_monitor` tạm chỉ xét cảm biến**, và thiết bị điều khiển luôn hiện `HOAT_DONG`, vì chưa đọc feed `trang-thai` (nhiệm vụ 14.3).
+- **Thiết bị mới đăng ký hoặc vừa ngừng sử dụng** chỉ được `iot_gateway` nghe hoặc bỏ nghe sau khi khởi động lại backend; feed trên Adafruit IO phải tự tạo (nhiệm vụ 14.1).
+- **Thiết bị chưa từng gửi dữ liệu** (`thoi_gian_hoat_dong_lan_cuoi = NULL`) không bị `device_monitor` xét.
+- **Sự kiện `device.status_changed`, `message.created`, `message.confirmed` chưa đến trình duyệt**, vì chưa có WebSocket theo người dùng; frontend phải hỏi lại định kỳ.
+- **Danh sách thiết bị của WebSocket** chỉ lấy lúc kết nối: thiết bị mới đăng ký hoặc chuyển phòng cần kết nối lại (nhiệm vụ 14.2).
+- **Thông báo lỗi của API phòng kho** (`storage_rooms.py`, phần tạo, sửa, xóa) còn tiếng Việt, chưa theo quy ước tiếng Anh.
+- **Tài khoản mới chưa gán phòng** không hiện với chủ doanh nghiệp và không nhắn tin được cho tới khi được gán phòng.
 - **Xác thực tạm thời** qua `X-User-Id`/`?user_id=` (nhiệm vụ 6, 6.1).
 
 ## Việc tiếp theo
 
+- Nhiệm vụ 14.1: `iot_gateway` nghe sự kiện `device.*` để đăng ký hoặc hủy feed MQTT không cần khởi động lại; tự tạo feed trên Adafruit IO, báo lỗi rõ khi vượt hạn mức 10 feed.
+- Nhiệm vụ 14.2: WebSocket cập nhật danh sách thiết bị theo sự kiện `device.*`.
+- Nhiệm vụ 14.3: đọc feed `trang-thai` (pin, thời gian hoạt động theo MAC). Xong thì bỏ điều kiện chỉ xét cảm biến trong `device_monitor`, đổi `initial_status()` cho thiết bị điều khiển sang `MAT_KET_NOI`, gom việc cập nhật trạng thái thiết bị về một hàm dùng chung.
+- WebSocket: gửi đúng tên sự kiện, nghe `device.status_changed`; thêm kênh theo người dùng cho `message.created` và `message.confirmed`.
 - Nhiệm vụ 7.1: tái cấu trúc `iot_gateway.py` thành `app/iot/` theo mẫu Adapter (`IoTAdapter`, `AdafruitAdapter`, `FakeAdapter`, chọn qua `IOT_PROVIDER`).
 - Nhiệm vụ 10: điều khiển thiết bị (`POST /api/devices/{device_id}/commands`).
-- Nhiệm vụ 14.1–14.3: nghe feed thiết bị mới không cần khởi động lại, cập nhật danh sách thiết bị cho WebSocket, đọc feed `trang-thai`.
+- API cảnh báo: danh sách cảnh báo của phòng, xử lý cảnh báo.
 - Nhiệm vụ 23.1: API tổng kết dữ liệu theo khoảng (series) cho báo cáo của chủ doanh nghiệp và quản lý kho.
 - Nhiệm vụ 6 và 6.1: đăng nhập JWT cho REST và WebSocket.
 - Nhiệm vụ 27.1: kiểm thử tự động phần thu nhận và thời gian thực.
@@ -422,7 +726,14 @@ Thiết bị thật đang dùng feed `a1-nhiet-do` (thiết bị 1), `a1-do-am` 
 |---|---|---|
 | `uvicorn is not recognized` | Chạy ở sai thư mục hoặc chưa kích hoạt venv | `cd backend`, `.\venv\Scripts\activate`, chạy lại |
 | `Fatal error in launcher: Unable to create process using ...\venv\Scripts\python.exe` | Đã đổi tên hoặc di chuyển thư mục dự án; file `.exe` trong venv lưu đường dẫn cũ | Tạm thời: `python -m uvicorn app.main:app --reload`. Triệt để: xóa `venv`, tạo lại bằng `py -3.12 -m venv venv`, cài lại `requirements-dev.txt` |
+| `ModuleNotFoundError: No module named 'apscheduler'` (hoặc `'bcrypt'`) | Chưa cài lại thư viện sau khi pull module giai đoạn 2 | `pip install -r requirements-dev.txt`; nếu `requirements.txt` chưa có thì thêm `apscheduler>=3.10,<4` và `bcrypt` |
 | `NotImplementedError` (`add_reader`) ở phần Adafruit | Windows, chạy uvicorn không có `--reload` | Thêm `--reload` hoặc dùng `python dev_server.py` |
+| Log lặp lại `Lỗi kết nối Adafruit IO (OperationalError...)` kèm `3819` / `Check constraint ... is violated` | CSDL chưa migrate V5, V6; đóng cảnh báo mất kết nối bị từ chối | `docker compose run --rm flyway migrate`, kiểm tra `flyway info` có V5, V6 `Success` |
+| Thiết bị vừa đăng ký ở `MAT_KET_NOI` mãi, không có bản ghi | Feed chưa tạo trên Adafruit IO, hoặc backend chưa khởi động lại sau khi đăng ký (chưa có 14.1) | Tạo feed đúng `feed_key`, khởi động lại backend, xem log `đang nghe N feed` có feed mới |
+| Xóa phòng kho trả 409 | Phòng còn thiết bị (kể cả đã ngừng sử dụng) hoặc nhân viên được phân công | Chuyển thiết bị sang phòng khác (`PUT /api/devices/{id}`), gỡ phân công nhân viên |
+| `GET /api/users/me` trả 422 | Router `users` gắn trước `auth` trong `main.py` | Gắn router `auth` trước `users` |
+| Chủ doanh nghiệp không thấy tài khoản vừa tạo trong `GET /api/users` | Tài khoản chưa được gán phòng nên chưa là cấp dưới | Gán phòng (`ds_ma_phong_kho` cho nhân viên, `ma_nguoi_quan_ly` của phòng cho quản lý) |
+| Gửi tin nhắn trả 404 `Recipient not found` dù người nhận tồn tại | Người nhận khác tổ chức hoặc chưa có phòng nào | Kiểm tra `GET /api/messages/contacts` của người gửi |
 | Frontend nhận 404 ở `/storage-rooms/...` | Thiếu `/api` trong `VITE_API_BASE_URL` | Sửa `.env.local`, khởi động lại `npm run dev` |
 | Frontend nhận 422 | Thiếu header `X-User-Id` | Kiểm tra `VITE_DEV_USER_ID` |
 | Trình duyệt báo lỗi CORS | Mở frontend bằng địa chỉ không có trong `CORS_ORIGINS` | Mở `http://localhost:5173` hoặc thêm địa chỉ vào `CORS_ORIGINS` |

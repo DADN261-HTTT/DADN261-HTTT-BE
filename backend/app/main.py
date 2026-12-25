@@ -11,14 +11,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import auth, devices, realtime, storage_rooms
+from app import auth, device_management, devices, messages, realtime, storage_rooms, users, warehouses
 from app.configuration import config
 from app.database import get_session
-from app.iot_gateway import iot_gateway
-
-from app import auth, devices, messages, realtime, storage_rooms, users, warehouses
 from app.device_monitor import device_monitor
-
+from app.iot_gateway import iot_gateway
 
 
 @asynccontextmanager
@@ -47,6 +44,8 @@ app.include_router(devices.router)
 app.include_router(warehouses.router)
 app.include_router(users.router)
 app.include_router(messages.router)
+app.include_router(device_management.router)
+
 
 @app.get("/api/health", tags=["System"])
 async def suc_khoe(session: AsyncSession = Depends(get_session)):

@@ -40,11 +40,13 @@ async def check_disconnected_devices() -> None:
         stale_devices = (
             await session.execute(
                 text("""
-                    SELECT ma_thiet_bi, ma_phong_kho, ten_thiet_bi, thoi_gian_hoat_dong_lan_cuoi
-                    FROM ThietBiIot
-                    WHERE trang_thai_hoat_dong = 'HOAT_DONG'
-                      AND thoi_gian_hoat_dong_lan_cuoi IS NOT NULL
-                      AND thoi_gian_hoat_dong_lan_cuoi < :cutoff
+                    SELECT tb.ma_thiet_bi, tb.ma_phong_kho, tb.ten_thiet_bi, tb.thoi_gian_hoat_dong_lan_cuoi
+                    FROM ThietBiIot tb
+                    JOIN PhanLoaiThietBi pl on tb.ma_phan_loai=pl.ma_phan_loai_thiet_bi
+                    WHERE tb.trang_thai_hoat_dong = 'HOAT_DONG'
+                      AND pl.don_vi_do IS NOT NULL
+                      AND tb.thoi_gian_hoat_dong_lan_cuoi IS NOT NULL
+                      AND tb.thoi_gian_hoat_dong_lan_cuoi < :cutoff
                 """),
                 {"cutoff": cutoff},
             )
