@@ -11,16 +11,29 @@ import httpx
 
 from app.configuration import config
 from app.database import SessionLocal
+from app.event_bus import event_bus
 from app.telemetry import get_latest_recorded_at, get_sensor_feeds, save_telemetry_point
 
+AIO_API = "https://io.adafruit.com/api/v2"
 LINK_NEXT_RE = re.compile(r'<([^>]+)>;\s*rel="next"')
 PAGE_LIMIT = 1000
+
+
+class FeedError(Exception):
+    """Không tạo hoặc kiểm tra được feed trên Adafruit IO."""
+
+
+class FeedLimitError(FeedError):
+    """Tài khoản Adafruit IO đã dùng hết số feed cho phép (gói Free: 10)."""
 
 
 class AdafruitIoTGateway:
     def __init__(self) -> None:
         self._task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
+        self._feed_map: dict[str, int] = {}
+        self._client: aiomqtt.Client | None = None
+        self._background: set[asyncio.Task[None]] = set()
 
     async def start(self) -> None:
         if not config.aio_username or not config.aio_key:
@@ -37,6 +50,72 @@ class AdafruitIoTGateway:
                 await self._task
             except asyncio.CancelledError:
                 pass
+
+    @staticmethod
+    def _topic(feed_key: str) -> str:
+        return f"{config.aio_username}/feeds/{feed_key}/json"
+
+    async def ensure_feed(self, feed_key: str) -> bool:
+        """Tạo feed trên Adafruit IO
+        Trả True nếu tạo thành công, False nếu feed đã có hoặc sai cấu hình Adafruit IO.
+        Ném FeedLimitError khi đã đủ hạn mức feed, FeedError với các lỗi khác.
+        """
+        if not config.aio_username or not config.aio_key:
+            return False
+        url = f"{AIO_API}/{config.aio_username}/feeds"
+        headers = {"X-AIO-Key": config.aio_key}
+        try:
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                resp = await client.get(url, headers=headers)
+                resp.raise_for_status()
+                existing = {feed["key"] for feed in resp.json()}
+                if feed_key in existing:
+                    return False
+                if len(existing) >= config.aio_feed_limit:
+                    raise FeedLimitError(f"{len(existing)}/{config.aio_feed_limit} feeds already used")
+                resp = await client.post(
+                    url, headers=headers, json={"feed": {"name": feed_key, "key": feed_key}}
+                )
+                resp.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            raise FeedError(
+                f"Adafruit IO returned {exc.response.status_code}: {exc.response.text[:200]}"
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise FeedError(f"cannot reach Adafruit IO: {exc!r}") from exc
+        print(f"Đã tạo feed {feed_key} trên Adafruit IO.")
+        return True
+
+    async def on_device_enabled(self, payload: dict[str, Any]) -> None:
+        """device.created / device.activated: nghe feed của cảm biến mà không cần khởi động lại."""
+        if not payload["la_cam_bien"]:
+            return
+        feed_key, ma_thiet_bi = payload["feed_key"], payload["ma_thiet_bi"]
+        self._feed_map[feed_key] = ma_thiet_bi
+        if self._client is None:
+            return
+        await self._client.subscribe(self._topic(feed_key))
+        print(f"Bắt đầu nghe feed {feed_key}.")
+        # Đọc bù chạy nền để không làm chậm request đăng ký/dùng lại thiết bị
+        task = asyncio.create_task(self._backfill_one(ma_thiet_bi, feed_key))
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
+
+    async def on_device_disabled(self, payload: dict[str, Any]) -> None:
+        """device.deactivated: bỏ nghe feed; tin đến sau đó bị bỏ qua vì không còn trong _feed_map."""
+        feed_key = payload["feed_key"]
+        if self._feed_map.pop(feed_key, None) is None:
+            return
+        if self._client is not None:
+            await self._client.unsubscribe(self._topic(feed_key))
+            print(f"Ngừng nghe feed {feed_key}.")
+
+    async def _backfill_one(self, ma_thiet_bi: int, feed_key: str) -> None:
+        async with httpx.AsyncClient(timeout=20.0) as http_client:
+            try:
+                await self._backfill_feed(http_client, ma_thiet_bi, feed_key)
+            except httpx.HTTPError as exc:
+                print(f"Không đọc bù được feed {feed_key}: {exc}")
 
     async def _save_point(self, ma_thiet_bi: int, feed_key: str, data: Any) -> bool:
         """Lưu một điểm dữ liệu; trả True nếu là điểm mới. Dữ liệu không hợp lệ chỉ bị bỏ qua."""
@@ -91,10 +170,7 @@ class AdafruitIoTGateway:
                 async with SessionLocal() as session:
                     feeds = await get_sensor_feeds(session)
 
-                feed_map = {item["feed_key"]: item["ma_thiet_bi"] for item in feeds}
-                if not feed_map:
-                    await asyncio.sleep(10)
-                    continue
+                self._feed_map = {item["feed_key"]: item["ma_thiet_bi"] for item in feeds}
 
                 async with aiomqtt.Client(
                     hostname=config.aio_mqtt_host,
@@ -103,13 +179,16 @@ class AdafruitIoTGateway:
                     password=config.aio_key,
                     tls_context=tls_context,
                 ) as mqtt_client:
-                    for feed_key in feed_map:
-                        await mqtt_client.subscribe(f"{config.aio_username}/feeds/{feed_key}/json")
-                    print(f"Đã kết nối Adafruit IO, đang nghe {len(feed_map)} feed: {', '.join(feed_map)}")
+                    self._client = mqtt_client
+                    for feed_key in list(self._feed_map):
+                        await mqtt_client.subscribe(self._topic(feed_key))
+                        print(
+                            f"Đã kết nối Adafruit IO, đang nghe {len(self._feed_map)} feed: {', '.join(self._feed_map)}"
+                        )
 
-                    # 1. Đọc bù qua REST sau khi đã subscribe; feed lỗi không ảnh hưởng feed khác
+                    # Đọc bù qua REST sau khi đã subscribe
                     async with httpx.AsyncClient(timeout=20.0) as http_client:
-                        for feed_key, ma_thiet_bi in feed_map.items():
+                        for feed_key, ma_thiet_bi in list(self._feed_map.items()):
                             try:
                                 await self._backfill_feed(http_client, ma_thiet_bi, feed_key)
                             except httpx.HTTPError as exc:
@@ -117,19 +196,19 @@ class AdafruitIoTGateway:
                                 print(f"Không đọc bù được feed {feed_key}: {exc}")
                     print("Đọc bù xong, bắt đầu nhận dữ liệu tức thời.")
 
-                    # 2. Lắng nghe tin MQTT tức thời
+                    # Lắng nghe tin MQTT tức thời
                     async for message in mqtt_client.messages:
                         # Dạng topic: {username}/feeds/{feed_key}/json
                         parts = str(message.topic).split("/")
                         if len(parts) < 4 or parts[1] != "feeds":
                             continue
                         feed_key = parts[2]
-                        ma_thiet_bi = feed_map.get(feed_key)
+                        ma_thiet_bi = self._feed_map.get(feed_key)
                         if ma_thiet_bi is None:
                             continue
                         try:
                             message_json = json.loads(message.payload.decode("utf-8"))
-                        except ValueError as exc:  # gồm cả lỗi giải mã UTF-8 và JSON hỏng
+                        except ValueError as exc:
                             print(f"Bỏ qua tin MQTT không đọc được từ {feed_key}: {exc!r}")
                             continue
                         # Topic /json gửi thông tin cả feed; điểm dữ liệu (value, created_at) nằm trong "data".
@@ -138,10 +217,15 @@ class AdafruitIoTGateway:
                             print(f"Nhận {feed_key} = {point['value']} ({point['created_at']})")
 
             except asyncio.CancelledError:
+                self._client = None
                 break
-            except Exception as exc:  # noqa: BLE001 - mọi lỗi kết nối đều phải thử lại, không dừng vòng lặp
+            except Exception as exc:
+                self._client = None
                 print(f"Lỗi kết nối Adafruit IO ({exc!r}), thử kết nối lại sau 5s...")
                 await asyncio.sleep(5)
 
 
 iot_gateway = AdafruitIoTGateway()
+event_bus.subscribe("device.created", iot_gateway.on_device_enabled)
+event_bus.subscribe("device.activated", iot_gateway.on_device_enabled)
+event_bus.subscribe("device.deactivated", iot_gateway.on_device_disabled)

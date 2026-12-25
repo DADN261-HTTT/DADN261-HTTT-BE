@@ -20,6 +20,7 @@ from app.auth import OWNER, get_current_user, get_room_ids
 from app.database import get_session
 from app.devices import get_device
 from app.event_bus import event_bus
+from app.iot_gateway import FeedError, FeedLimitError, iot_gateway
 
 router = APIRouter(prefix="/api", tags=["Device Management"])
 
@@ -147,6 +148,13 @@ async def register_device(
     ).first()
     if taken:
         raise HTTPException(409, "Feed key already exists")
+
+    try:
+        await iot_gateway.ensure_feed(body.feed_key)
+    except FeedLimitError as exc:
+        raise HTTPException(409, f"Adafruit IO feed limit reached: {exc}") from None
+    except FeedError as exc:
+        raise HTTPException(502, f"Cannot create feed on Adafruit IO: {exc}") from None
 
     try:
         result = await session.execute(
