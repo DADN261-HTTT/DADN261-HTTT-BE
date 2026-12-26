@@ -38,11 +38,11 @@ def normalize_mac(value: str | None) -> str | None:
     return mac
 
 
-def initial_status(is_sensor: bool) -> str:
+def initial_status() -> str:
     """Trạng thái khi đăng ký hoặc dùng lại thiết bị, cảm biến chờ gói dữ liệu đầu tiên mới chuyển HOAT_DONG
     Thiết bị điều khiển chưa có nguồn báo sống nên tạm để HOAT_DONG.
     """
-    return "MAT_KET_NOI" if is_sensor else "HOAT_DONG"
+    return "MAT_KET_NOI"
 
 
 class DeviceCreate(BaseModel):
@@ -170,7 +170,7 @@ async def register_device(
                 "name": body.ten_thiet_bi.strip(),
                 "mac": body.dia_chi_mac,
                 "feed_key": body.feed_key,
-                "status": initial_status(device_type.don_vi_do is not None),
+                "status": initial_status(),
                 "location": body.vi_tri_trong_phong.strip() if body.vi_tri_trong_phong else None,
                 "room_id": body.ma_phong_kho,
             },
@@ -264,7 +264,7 @@ async def activate_device(
         return device
     await session.execute(
         text(" UPDATE ThietBiIot SET trang_thai_hoat_dong = :status WHERE ma_thiet_bi=:id"),
-        {"status": initial_status(device["don_vi_do"] is not None), "id": device_id},
+        {"status": initial_status(), "id": device_id},
     )
     await session.commit()
     updated = await get_device(session, user, device_id)

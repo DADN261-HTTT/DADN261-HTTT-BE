@@ -15,7 +15,8 @@ DEFAULT_TIMEOUT_SECONDS = 300
 CHECK_INTERVAL_SECONDS = 60
 
 
-async def _get_timeout_seconds(session: AsyncSession) -> int:
+async def get_timeout_seconds(session: AsyncSession) -> int:
+    """Ngưỡng mất kết nối (giây) từ rule CANH_BAO_MAT_KET_NOI; dùng chung với device_status."""
     row = (
         await session.execute(
             text("SELECT gioi_han_tren FROM RuleEngine WHERE ma_xu_ly = :code LIMIT 1"),
@@ -33,24 +34,26 @@ async def check_disconnected_devices() -> None:
     events_to_publish: list[dict] = []
 
     async with SessionLocal() as session, session.begin():
-        timeout_seconds = await _get_timeout_seconds(session)
+        timeout_seconds = await get_timeout_seconds(session)
         cutoff = now_utc - timedelta(seconds=timeout_seconds)
 
         # Chỉ xét thiết bị đang HOAT_DONG và đã từng gửi dữ liệu (IS NOT NULL)
         stale_devices = (
-            await session.execute(
-                text("""
+            (
+                await session.execute(
+                    text("""
                     SELECT tb.ma_thiet_bi, tb.ma_phong_kho, tb.ten_thiet_bi, tb.thoi_gian_hoat_dong_lan_cuoi
                     FROM ThietBiIot tb
-                    JOIN PhanLoaiThietBi pl on tb.ma_phan_loai=pl.ma_phan_loai_thiet_bi
                     WHERE tb.trang_thai_hoat_dong = 'HOAT_DONG'
-                      AND pl.don_vi_do IS NOT NULL
                       AND tb.thoi_gian_hoat_dong_lan_cuoi IS NOT NULL
                       AND tb.thoi_gian_hoat_dong_lan_cuoi < :cutoff
                 """),
-                {"cutoff": cutoff},
+                    {"cutoff": cutoff},
+                )
             )
-        ).mappings().all()
+            .mappings()
+            .all()
+        )
 
         for dev in stale_devices:
             dev_id = dev["ma_thiet_bi"]

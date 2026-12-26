@@ -11,6 +11,9 @@ Backend viết bằng **FastAPI** (Python 3.12), đọc và ghi dữ liệu trê
 | 12 | Xác thực tạm thời qua `X-User-Id`, phạm vi phòng theo vai trò, phạm vi nhắn tin theo tổ chức | `auth.py`, `messages.py` |
 | 13 | Quản lý cấu trúc kho: nhà kho và phòng kho (danh sách, chi tiết, tạo, sửa, xóa; chặn xóa khi còn thiết bị hoặc nhân viên) | `warehouses.py`, `storage_rooms.py` |
 | 14 | Quản lý thiết bị: loại thiết bị, đăng ký, cập nhật (chuyển phòng, thay bo mạch), ngừng sử dụng, dùng lại | `device_management.py` |
+| 14.1 | Tự tạo feed trên Adafruit IO khi đăng ký thiết bị (báo lỗi khi vượt hạn mức); nghe hoặc bỏ nghe feed theo sự kiện, không cần khởi động lại | `iot_gateway.py`, `device_management.py` |
+| 14.2 | WebSocket cập nhật danh sách thiết bị của phòng theo sự kiện; gửi thêm `device.status_changed` và `device.*` | `realtime.py` |
+| 14.3 | Đọc feed `trang-thai` (pin, thời gian hoạt động theo MAC bo mạch); hàm cập nhật trạng thái dùng chung, chỉ cho thiết bị "sống lại" khi tín hiệu đủ mới; `device_monitor` xét cả thiết bị điều khiển | `device_status.py`, `iot_gateway.py`, `telemetry.py`, `device_monitor.py` |
 | 15 | Quản lý người dùng và vai trò: danh sách cấp dưới, tạo tài khoản, sửa, khóa/mở khóa, đặt lại mật khẩu | `users.py` |
 | 17.1 | Tự chuyển thiết bị sang `MAT_KET_NOI` và tạo cảnh báo khi quá ngưỡng không gửi dữ liệu; tự đóng cảnh báo khi thiết bị gửi lại | `device_monitor.py`, `telemetry.py`, migration V5, V6 |
 | 19 | API danh sách phòng, dashboard phòng 24 giờ, danh sách thiết bị, chi tiết thiết bị, lịch sử bản ghi có lọc thời gian | `storage_rooms.py`, `devices.py` |
@@ -23,11 +26,11 @@ Chưa có:
 - Đăng nhập JWT.
 - Lệnh điều khiển thiết bị.
 - API xem và xử lý cảnh báo.
-- Đọc feed `phan-hoi` và `trang-thai`; tự nghe feed của thiết bị mới đăng ký (nhiệm vụ 14.1–14.3).
-- WebSocket theo người dùng (để đẩy tin nhắn và trạng thái thiết bị).
+- Đọc feed `phan-hoi` (xác nhận lệnh, nhiệm vụ 10).
+- WebSocket theo người dùng (để đẩy tin nhắn).
 - Báo cáo.
 
-Xem thêm mục "Hạn chế hiện tại" và "Việc tiếp theo".
+Xem thêm mục "Hạn chế hiện tại" và "Việc tiếp theo". Hướng dẫn riêng cho người làm firmware: `firmware/BACKEND_INTEGRATION.md`; cho người làm frontend: `docs/FRONTEND_INTEGRATION.md`.
 
 ## Cấu trúc
 
@@ -46,8 +49,9 @@ backend/
 │   ├── warehouses.py      # nhà kho: danh sách, chi tiết, tạo, sửa, xóa
 │   ├── messages.py        # tin nhắn nội bộ, danh sách liên hệ, đính kèm cảnh báo
 │   ├── event_bus.py       # EventBus nội bộ (mẫu Observer)
-│   ├── telemetry.py       # lưu dữ liệu cảm biến, chống trùng, đưa thiết bị về HOAT_DONG, phát sự kiện
-│   ├── iot_gateway.py     # kết nối Adafruit IO: MQTT tức thời + REST đọc bù
+│   ├── telemetry.py       # lưu dữ liệu cảm biến, chống trùng, phát sự kiện
+│   ├── device_status.py   # cập nhật trạng thái thiết bị dùng chung; xử lý tin feed trang-thai
+│   ├── iot_gateway.py     # kết nối Adafruit IO: MQTT tức thời + REST đọc bù, tạo feed, nghe feed theo sự kiện
 │   ├── device_monitor.py  # tác vụ định kỳ 60 giây: phát hiện thiết bị mất kết nối
 │   ├── realtime.py        # WebSocket đẩy dữ liệu mới lên dashboard theo từng phòng
 │   └── create_owner.py    # dòng lệnh tạo tài khoản chủ doanh nghiệp đầu tiên
@@ -63,10 +67,14 @@ Luồng dữ liệu cảm biến và trạng thái thiết bị:
 
 ```
 GHI (tác vụ nền, liên tục)
-  Bo ESP32 ─► Adafruit IO ─MQTT/REST đọc bù─► iot_gateway ─► telemetry ─► BangGhiDuLieu, ThietBiIot (HOAT_DONG)
-                                                                  │ lưu xong, có điểm mới
-                                                                  ▼
-                                             event_bus ("telemetry.created") ─► realtime ─WebSocket─► trình duyệt
+  Bo ESP32 ─► Adafruit IO ─MQTT/REST đọc bù─► iot_gateway ─► telemetry ─► BangGhiDuLieu
+                                                   │               └─► device_status ─► ThietBiIot (thời gian hoạt động, HOAT_DONG)
+                                                   └─ feed trang-thai ─► device_status ─► ThietBiIot (pin, thời gian hoạt động theo MAC)
+                         event_bus ("telemetry.created", "device.status_changed") ─► realtime ─WebSocket─► trình duyệt
+
+QUẢN LÝ THIẾT BỊ (chủ doanh nghiệp)
+  Trình duyệt ─REST─► device_management ─► tạo feed trên Adafruit IO, ghi ThietBiIot
+                                       └─► event_bus ("device.*") ─► iot_gateway (nghe/bỏ nghe feed), realtime (danh sách thiết bị của phòng)
 
 KIỂM TRA MẤT KẾT NỐI (mỗi 60 giây)
   device_monitor ─► ThietBiIot (MAT_KET_NOI) + NhatKiCanhBao (loại 3) ─► event_bus ("device.status_changed")
@@ -158,6 +166,7 @@ Chọn Python của `backend\venv` (`Ctrl+Shift+P` → **Python: Select Interpre
 | `AIO_FEED_CANH_BAO` | `canh-bao` | Feed bật/tắt LED và còi tại chỗ |
 | `AIO_FEED_PHAN_HOI` | `phan-hoi` | Feed bo mạch xác nhận lệnh (nhiệm vụ 10) |
 | `AIO_FEED_TRANG_THAI` | `trang-thai` | Feed trạng thái bo mạch (nhiệm vụ 14.3) |
+| `AIO_FEED_LIMIT` | `10` | Số feed tối đa của tài khoản Adafruit IO (gói Free: 10); dùng khi tự tạo feed |
 
 Ngưỡng thời gian mất kết nối không nằm trong `.env`, mà lấy từ CSDL (rule `CANH_BAO_MAT_KET_NOI`, xem mục "Trạng thái thiết bị và cảnh báo mất kết nối").
 
@@ -181,9 +190,9 @@ Ngưỡng thời gian mất kết nối không nằm trong `.env`, mà lấy t�
   - `get_device()`: hàm tiện ích lấy một thiết bị trong phạm vi người dùng, không có hoặc ngoài phạm vi thì trả 404.
   - `to_db_time()`: đổi thời điểm người dùng gửi lên về giờ UTC không kèm múi giờ (dạng CSDL lưu).
   - Endpoint danh sách thiết bị theo phòng, chi tiết thiết bị, bản ghi của thiết bị.
-- **`device_management.py`**: endpoint quản lý thiết bị (mục "Quản lý thiết bị").
+- **`device_management.py`**: endpoint quản lý thiết bị (mục "Quản lý thiết bị"). Gọi `iot_gateway.ensure_feed()` trước khi ghi CSDL.
   - `normalize_mac()`: đưa MAC về dạng `AA:BB:CC:DD:EE:FF` để nhiệm vụ 14.3 so khớp với feed `trang-thai`.
-  - `initial_status()`: trạng thái khi đăng ký hoặc dùng lại thiết bị.
+  - `initial_status()`: trạng thái khi đăng ký hoặc dùng lại thiết bị (luôn `MAT_KET_NOI` cho tới tín hiệu đầu tiên).
   - `_publish_device_event()`: phát `device.created`, `device.updated`, `device.deactivated`, `device.activated`.
 - **`users.py`**:
   - `hash_password()`: băm mật khẩu bằng bcrypt (dùng chung cho `create_owner.py`).
@@ -197,10 +206,15 @@ Ngưỡng thời gian mất kết nối không nằm trong `.env`, mà lấy t�
 - **`event_bus.py`**: `subscribe(ten_su_kien, ham)` và `publish(ten_su_kien, du_lieu)`. Lỗi của một bộ nhận không làm hỏng luồng thu nhận.
 - **`telemetry.py`**:
   - `get_sensor_feeds()`: các **cảm biến** (loại có `don_vi_do`) chưa ngừng sử dụng và có `feed_key`.
-  - `save_telemetry_point()`: `INSERT IGNORE` vào `BangGhiDuLieu`, cập nhật `thoi_gian_hoat_dong_lan_cuoi` và đưa thiết bị về `HOAT_DONG` (trừ thiết bị đã ngừng sử dụng). Nếu thiết bị đang `MAT_KET_NOI` thì đóng cảnh báo mất kết nối và phát `device.status_changed`. Cuối cùng phát `telemetry.created` nếu là điểm mới.
+  - `save_telemetry_point()`: `INSERT IGNORE` vào `BangGhiDuLieu`, gọi `device_status.mark_devices_alive()` để cập nhật trạng thái, rồi phát `telemetry.created` nếu là điểm mới và `device.status_changed` nếu thiết bị vừa sống lại.
+- **`device_status.py`** (nhiệm vụ 14.3):
+  - `mark_devices_alive(session, device_ids, seen_at)`: cập nhật `thoi_gian_hoat_dong_lan_cuoi`; chỉ khi `seen_at` trong ngưỡng mất kết nối mới đưa thiết bị `MAT_KET_NOI` về `HOAT_DONG` và đóng cảnh báo mất kết nối. Trả về dữ liệu `device.status_changed` để người gọi phát sau khi commit.
+  - `save_board_status(raw_value, seen_at)`: xử lý một tin feed `trang-thai`, cập nhật pin và trạng thái cho mọi thiết bị cùng MAC.
 - **`iot_gateway.py`**: tác vụ nền chạy suốt thời gian backend hoạt động (mục "Thu nhận dữ liệu").
-- **`device_monitor.py`**: tác vụ định kỳ dùng APScheduler (mục "Trạng thái thiết bị và cảnh báo mất kết nối"). `device_monitor.start()` và `stop()` là hàm thường, gọi không có `await`. Tạm chỉ xét cảm biến cho tới nhiệm vụ 14.3.
-- **`realtime.py`**: WebSocket theo từng phòng (mục "Dữ liệu thời gian thực").
+  - `ensure_feed(feed_key)`: tạo feed trên Adafruit IO nếu chưa có; ném `FeedLimitError` khi đã đủ hạn mức, `FeedError` với lỗi khác.
+  - `on_device_enabled()` / `on_device_disabled()`: nghe `device.created`, `device.activated`, `device.deactivated` để đăng ký hoặc hủy topic MQTT khi đang chạy.
+- **`device_monitor.py`**: tác vụ định kỳ dùng APScheduler (mục "Trạng thái thiết bị và cảnh báo mất kết nối"). `device_monitor.start()` và `stop()` là hàm thường, gọi không có `await`. `get_timeout_seconds()` đọc ngưỡng mất kết nối, dùng chung với `device_status`.
+- **`realtime.py`**: WebSocket theo từng phòng (mục "Dữ liệu thời gian thực"). Danh sách thiết bị lưu theo phòng (`_room_devices`), cập nhật theo sự kiện `device.*`.
 - **`create_owner.py`**: dòng lệnh tạo tài khoản chủ doanh nghiệp (mục "Tạo tài khoản chủ doanh nghiệp đầu tiên").
 - **`main.py`**:
   - Tạo `app`, bật CORS.
@@ -249,7 +263,7 @@ Mọi endpoint REST (trừ `/api/health`) cần header **`X-User-Id`**. Đối t
 | `GET /api/messages/{message_id}` | Chi tiết tin nhắn (người gửi hoặc người nhận) |
 | `PATCH /api/messages/{message_id}/receive` | Người nhận đánh dấu đã nhận |
 | `PATCH /api/messages/{message_id}/confirm` | Người nhận xác nhận đã đọc/xử lý |
-| `WS /api/ws/storage-rooms/{room_id}?user_id=` | Nhận dữ liệu mới của các thiết bị trong phòng (mục "Dữ liệu thời gian thực") |
+| `WS /api/ws/storage-rooms/{room_id}?user_id=` | Nhận dữ liệu mới, thay đổi trạng thái và thay đổi danh sách thiết bị của phòng (mục "Dữ liệu thời gian thực") |
 
 > **TẠM THỜI:** header `X-User-Id` và tham số `?user_id=` chỉ dùng khi phát triển, vì ai cũng có thể khai mã bất kỳ. Nhiệm vụ 6 thay bằng đăng nhập JWT: REST dùng `Authorization: Bearer <token>`, WebSocket dùng `?token=<JWT>` (nhiệm vụ 6.1). Mật khẩu đã được băm bcrypt từ bây giờ để dùng được cho đăng nhập sau này.
 
@@ -370,8 +384,9 @@ Chỉ chủ doanh nghiệp được thao tác (UC01): vai trò khác nhận 403 
 - `feed_key` duy nhất (409 `Feed key already exists`), chỉ gồm chữ thường, số và dấu `-` (tự đổi sang chữ thường).
 - `dia_chi_mac` là MAC của **bo mạch**, không bắt buộc và không cần duy nhất: các cảm biến và relay trên cùng một bo mạch dùng chung MAC (nhiệm vụ 14.3 cập nhật mọi thiết bị cùng MAC). Nhận `AA:BB:...` hoặc `aa-bb-...`, lưu dạng chữ hoa, dấu `:`.
 - `ma_phan_loai` lấy từ `GET /api/device-types`; không tồn tại thì 400.
-- Trạng thái ban đầu: cảm biến `MAT_KET_NOI`, chưa có `thoi_gian_hoat_dong_lan_cuoi` nên `device_monitor` chưa xét; khi có gói dữ liệu đầu tiên, telemetry chuyển sang `HOAT_DONG`. Thiết bị điều khiển tạm để `HOAT_DONG` cho tới nhiệm vụ 14.3.
-- Cho tới nhiệm vụ 14.1: sau khi đăng ký phải tự tạo feed cùng tên trên io.adafruit.com và **khởi động lại backend** thì mới nhận được dữ liệu.
+- **Feed trên Adafruit IO được tạo tự động** trước khi ghi CSDL (nhiệm vụ 14.1), cho cả cảm biến lẫn thiết bị điều khiển. Feed đã có thì dùng lại. Đủ hạn mức (`AIO_FEED_LIMIT`, mặc định 10) thì trả **409** `Adafruit IO feed limit reached: ...` và không đăng ký; Adafruit không trả lời được thì **502**. Chưa cấu hình `AIO_USERNAME`/`AIO_KEY` thì bỏ qua bước này.
+- Cảm biến mới được `iot_gateway` nghe ngay, không cần khởi động lại backend.
+- Trạng thái ban đầu của mọi thiết bị là `MAT_KET_NOI`, `thoi_gian_hoat_dong_lan_cuoi` để trống. Cảm biến chuyển `HOAT_DONG` khi có gói dữ liệu đầu tiên; mọi thiết bị trên bo mạch chuyển `HOAT_DONG` khi có tin `trang-thai` đầu tiên với đúng MAC (UC13).
 
 `PUT /api/devices/{device_id}` nhận `ten_thiet_bi`, `vi_tri_trong_phong`, `ma_phong_kho`, `dia_chi_mac`:
 
@@ -380,7 +395,7 @@ Chỉ chủ doanh nghiệp được thao tác (UC01): vai trò khác nhận 403 
 - Đổi `dia_chi_mac` là thay bo mạch hỏng (UC01-A1): giữ nguyên lịch sử, `dung_luong_pin` về `null` cho tới khi bo mạch mới báo pin.
 - Chuyển phòng: phòng mới phải trong phạm vi; lịch sử bản ghi đi theo thiết bị.
 
-`DELETE /api/devices/{device_id}` không xóa dòng mà đặt `NGUNG_SU_DUNG`, đồng thời đóng cảnh báo mất kết nối (không có rule) đang mở của thiết bị, người xử lý là người gọi. Cảnh báo có rule giữ nguyên. `PATCH .../activate` đưa thiết bị về trạng thái như khi mới đăng ký. Gọi lại khi thiết bị đã ở đúng trạng thái thì không đổi gì và không phát sự kiện.
+`DELETE /api/devices/{device_id}` không xóa dòng mà đặt `NGUNG_SU_DUNG`, đồng thời đóng cảnh báo mất kết nối (không có rule) đang mở của thiết bị, người xử lý là người gọi. Cảnh báo có rule giữ nguyên. Backend bỏ nghe feed của thiết bị ngay; feed trên Adafruit IO **không bị xóa** (muốn trả lại hạn mức thì xóa tay trên io.adafruit.com, dữ liệu trong MySQL vẫn giữ). `PATCH .../activate` đưa thiết bị về trạng thái như khi mới đăng ký. Gọi lại khi thiết bị đã ở đúng trạng thái thì không đổi gì và không phát sự kiện.
 
 Mỗi thao tác thành công phát `device.created`, `device.updated` (kèm `ma_phong_kho_cu`), `device.deactivated` hoặc `device.activated` lên EventBus (mục "Sự kiện nội bộ").
 
@@ -472,17 +487,26 @@ Mỗi tin nhắn trả về có dạng:
 `device_monitor.py` chạy mỗi **60 giây**:
 
 1. Đọc ngưỡng từ `RuleEngine.gioi_han_tren` của rule `ma_xu_ly = 'CANH_BAO_MAT_KET_NOI'` (migration V5), tính bằng **giây**. Không có rule hoặc giá trị không hợp lệ thì dùng 300 giây.
-2. Tìm **cảm biến** đang `HOAT_DONG`, có `thoi_gian_hoat_dong_lan_cuoi` khác `NULL` và cũ hơn ngưỡng. Thiết bị điều khiển tạm chưa xét, vì chưa có nguồn báo sống cho tới nhiệm vụ 14.3.
+2. Tìm thiết bị (cảm biến lẫn thiết bị điều khiển) đang `HOAT_DONG`, có `thoi_gian_hoat_dong_lan_cuoi` khác `NULL` và cũ hơn ngưỡng.
 3. Với mỗi thiết bị:
    - Chuyển sang `MAT_KET_NOI`.
    - Tạo một dòng `NhatKiCanhBao` loại `ma_canh_bao = 3`, `ma_rule = NULL`, nếu thiết bị chưa có cảnh báo loại này đang mở. Ràng buộc `UNIQUE` của bảng chỉ áp cho cảnh báo có rule, nên backend tự kiểm tra trùng.
    - Phát `device.status_changed`.
 
-Khi thiết bị gửi dữ liệu trở lại, `telemetry.save_telemetry_point()` thực hiện:
+Thiết bị được coi là còn sống khi có một trong hai tín hiệu:
 
-- Đưa thiết bị về `HOAT_DONG`.
-- Đóng các cảnh báo loại 3 **không có rule** đang mở: `trang_thai_xu_ly = 'DA_XU_LY'`, `thoi_gian_xu_ly` = lúc nhận, `ma_nguoi_dung = NULL`, `ghi_chu_xu_ly = 'Thiết bị đã gửi dữ liệu trở lại'`.
-- Phát `device.status_changed`.
+| Tín hiệu | Áp dụng cho | Nơi xử lý |
+|---|---|---|
+| Điểm dữ liệu đo trên feed của thiết bị | Cảm biến đó | `telemetry.save_telemetry_point()` |
+| Tin `MAC\|pin\|RSSI\|thời gian chạy` trên feed `trang-thai` (firmware gửi mỗi 60 giây) | **Mọi thiết bị có `dia_chi_mac` trùng MAC**, kể cả quạt, máy nén; cập nhật thêm `dung_luong_pin` | `device_status.save_board_status()` |
+
+Cả hai cùng gọi `device_status.mark_devices_alive()`:
+
+- Luôn cập nhật `thoi_gian_hoat_dong_lan_cuoi` (giữ giá trị mới hơn).
+- Chỉ khi thời điểm tín hiệu **trong ngưỡng mất kết nối** mới đưa thiết bị `MAT_KET_NOI` về `HOAT_DONG`, đóng các cảnh báo loại 3 **không có rule** đang mở (`trang_thai_xu_ly = 'DA_XU_LY'`, `ma_nguoi_dung = NULL`, `ghi_chu_xu_ly = 'Thiết bị đã gửi dữ liệu trở lại'`) và phát `device.status_changed`. Điểm cũ lấy về khi đọc bù chỉ cập nhật thời gian, không làm thiết bị "sống lại" rồi bị đánh dấu mất kết nối ngay sau đó.
+- Bỏ qua thiết bị `NGUNG_SU_DUNG`.
+
+Tin `trang-thai` có MAC chưa đăng ký chỉ ghi log `Bỏ qua trạng thái của bo mạch chưa đăng ký`. Tin sai định dạng hoặc pin ngoài 0–100 ghi log `Bỏ qua tin trạng thái không hợp lệ`, không làm ngắt kết nối. Vì vậy `dia_chi_mac` trong CSDL **phải trùng MAC bo mạch gửi lên** (dạng `AA:BB:CC:DD:EE:FF`); bo mạch thật phòng A1 hiện gửi `30:83:98:7D:14:34`.
 
 Việc đóng cảnh báo **không có người xử lý** cần CHECK `NhatKiCanhBao_chk_DaXuLy_NguoiXuLy` đã được nới. V5 nới lần đầu (cho cảnh báo loại 3), V6 định nghĩa lại theo `ma_rule`:
 
@@ -494,7 +518,7 @@ Nếu CSDL chưa migrate tới V5, câu lệnh đóng cảnh báo bị MySQL t�
 
 Liên quan đến nhiệm vụ 14:
 
-- Thiết bị mới đăng ký hoặc vừa dùng lại không bị `device_monitor` đánh dấu ngay: cảm biến ở `MAT_KET_NOI` cho tới gói dữ liệu đầu tiên.
+- Thiết bị mới đăng ký hoặc vừa dùng lại ở `MAT_KET_NOI` cho tới tín hiệu đầu tiên, nên `device_monitor` không tạo cảnh báo cho thiết bị chưa từng kết nối.
 - Ngừng sử dụng thiết bị đóng luôn cảnh báo mất kết nối đang mở, vì `telemetry` và `device_monitor` không còn xét thiết bị `NGUNG_SU_DUNG`.
 
 Kiểm tra trong Workbench:
@@ -511,14 +535,16 @@ FROM NhatKiCanhBao WHERE ma_canh_bao = 3 ORDER BY thoi_gian_phat DESC LIMIT 5;
 | Sự kiện | Phát từ | Dữ liệu chính | Đã đến trình duyệt chưa |
 |---|---|---|---|
 | `telemetry.created` | `telemetry.py` | `ma_thiet_bi`, `feed_key`, `gia_tri_thong_so`, `thoi_gian_ghi` | Có, qua WebSocket phòng |
-| `device.status_changed` | `device_monitor.py`, `telemetry.py` | `ma_thiet_bi`, `trang_thai_hoat_dong`… | Chưa (frontend hỏi lại `/devices` mỗi 5 giây) |
+| `device.status_changed` | `device_monitor.py`, `device_status.py` | `ma_thiet_bi`, `ma_phong_kho`, `ten_thiet_bi`, `trang_thai_hoat_dong`, `thoi_gian_cap_nhat` | Có, qua WebSocket phòng của thiết bị |
 | `message.created` | `messages.py` | Tin nhắn (dạng như REST) | Chưa (cần WebSocket theo người dùng, báo cho người nhận) |
 | `message.confirmed` | `messages.py` | Tin nhắn (dạng như REST) | Chưa (cần WebSocket theo người dùng, báo cho người gửi) |
-| `device.created`, `device.updated`, `device.deactivated`, `device.activated` | `device_management.py` | `ma_thiet_bi`, `feed_key`, `ma_phong_kho`, `la_cam_bien`, `trang_thai_hoat_dong` (`device.updated` thêm `ma_phong_kho_cu`) | Chưa (14.1 và 14.2 sẽ nghe) |
+| `device.created`, `device.updated`, `device.deactivated`, `device.activated` | `device_management.py` | `ma_thiet_bi`, `feed_key`, `ma_phong_kho`, `la_cam_bien`, `trang_thai_hoat_dong` (`device.updated` thêm `ma_phong_kho_cu`) | Có, qua WebSocket của phòng (cả phòng cũ khi chuyển phòng); `iot_gateway` cũng nghe |
 
-`realtime.py` hiện chỉ nghe `telemetry.created`. Các sự kiện còn lại đã được phát sẵn, để `iot_gateway` (14.1) và WebSocket (14.2) sau này chỉ cần đăng ký nhận.
+`message.created` và `message.confirmed` đã được phát sẵn, chờ WebSocket theo người dùng.
 
 ## Hướng dẫn cho frontend
+
+Chi tiết các thay đổi frontend cần làm theo nhiệm vụ 14 (xử lý sự kiện WebSocket mới, trạng thái thiết bị, màn hình quản lý thiết bị): `docs/FRONTEND_INTEGRATION.md`.
 
 Repo `fresh-food-storage-frontend` đã nối các API phòng, thiết bị và WebSocket. Cấu hình phía frontend (file `.env.local`, không commit):
 
@@ -539,7 +565,7 @@ Luồng màn hình và endpoint tương ứng:
 |---|---|
 | Thanh bên: danh sách phòng | `GET /api/storage-rooms` |
 | Thanh bên: mở một phòng để xem thiết bị | `GET /api/storage-rooms/{room_id}/devices` |
-| Dashboard phòng | `GET /api/storage-rooms/{room_id}/readings` (biểu đồ, giá trị hiện tại, ngưỡng) + `GET /api/storage-rooms/{room_id}/devices` (trạng thái, hỏi lại mỗi 5 giây) + WebSocket phòng |
+| Dashboard phòng | `GET /api/storage-rooms/{room_id}/readings` (biểu đồ, giá trị hiện tại, ngưỡng) + `GET /api/storage-rooms/{room_id}/devices` (trạng thái) + WebSocket phòng (dữ liệu mới, trạng thái, thay đổi danh sách thiết bị) |
 | Chi tiết thiết bị | `GET /api/devices/{device_id}`; với cảm biến thêm `GET /api/devices/{device_id}/readings` (lọc thời gian) |
 | Điều khiển (trong chi tiết thiết bị điều khiển) | `POST /api/devices/{device_id}/commands` (nhiệm vụ 10, **chưa có**, hiện trả 404) |
 | Cảnh báo của phòng | `GET /api/storage-rooms/{room_id}/alerts` (**chưa có**, hiện trả 404) |
@@ -551,6 +577,7 @@ Luồng màn hình và endpoint tương ứng:
 Lưu ý khi làm dashboard phòng:
 
 - **Mỗi đại lượng một biểu đồ, chung trục thời gian.** Nhiệt độ (khoảng -25 đến 5 °C), độ ẩm (85 đến 95 %), áp suất (980 đến 1040 hPa) chênh nhau quá lớn để chung một trục tung. Vẽ `nguong` thành đường ngang trên biểu đồ tương ứng.
+- **Lọc theo `event`:** WebSocket gửi nhiều loại tin; chỉ nối vào biểu đồ các tin `telemetry.created`, bỏ qua loại chưa biết.
 - **Cập nhật tức thời:** mỗi tin WebSocket `telemetry.created` được nối vào cuối `ban_ghi` của đúng `ma_thiet_bi`; bỏ qua điểm đã có cùng `thoi_gian_ghi` (một điểm có thể đến bằng cả REST lẫn WebSocket trong lúc vừa mở trang); bỏ các điểm cũ hơn 24 giờ ở đầu danh sách.
 - **Mất kết nối WebSocket:** kết nối lại rồi gọi lại `/readings` để lấp khoảng bị lỡ.
 - **Cảm biến không có dữ liệu trong 24 giờ** (`ban_ghi` rỗng): hiện "Không có dữ liệu trong 24 giờ" kèm trạng thái lấy từ `/devices`.
@@ -561,9 +588,11 @@ Lưu ý khi làm dashboard phòng:
 
 `iot_gateway.py` chạy theo thứ tự sau mỗi lần kết nối (tự kết nối lại sau 5 giây nếu lỗi):
 
-1. Đọc danh sách cảm biến từ CSDL, **đăng ký** topic MQTT `{AIO_USERNAME}/feeds/{feed_key}/json` cho từng feed.
+1. Đọc danh sách cảm biến từ CSDL, **đăng ký** topic MQTT `{AIO_USERNAME}/feeds/{feed_key}/json` cho từng feed, và topic của feed `trang-thai`. Vẫn kết nối khi chưa có cảm biến nào.
 2. **Đọc bù** qua REST từng feed, từ thời điểm mới nhất đã có trong CSDL. Đăng ký trước rồi mới đọc bù để không lỡ tin trong khoảng giữa.
-3. **Nhận tức thời** qua MQTT.
+3. **Nhận tức thời** qua MQTT. Tin của feed cảm biến đi vào `telemetry`, tin của feed `trang-thai` đi vào `device_status` (feed `trang-thai` không đọc bù, vì tin cũ không cho biết thiết bị đang sống).
+
+Khi đang chạy, sự kiện `device.created` / `device.activated` của một cảm biến làm `iot_gateway` đăng ký thêm topic và đọc bù feed đó (chạy nền); `device.deactivated` làm `iot_gateway` hủy topic. Thiết bị điều khiển không được nghe feed (không có dữ liệu đo).
 
 Quy tắc dữ liệu:
 
@@ -572,6 +601,7 @@ Quy tắc dữ liệu:
 - **Chống trùng:** `UNIQUE(ma_thiet_bi, thoi_gian_ghi)` (migration V4) kết hợp `INSERT IGNORE`.
 - **Giao dịch:** ghi trong `async with SessionLocal() as session, session.begin():`. Thiếu `session.begin()` thì dữ liệu bị hủy khi đóng phiên dù `rowcount = 1`.
 - Tin hoặc điểm dữ liệu không hợp lệ (không phải số, thiếu trường) chỉ bị bỏ qua và ghi log, không làm ngắt kết nối. Lỗi CSDL (ví dụ vi phạm ràng buộc) thì **có** làm ngắt và kết nối lại.
+- **Điểm gửi lùi giờ** (kèm `created_at` trong quá khứ) không đến qua MQTT, và đọc bù chỉ lấy điểm mới hơn điểm mới nhất đã lưu. Điểm lùi về trước điểm mới nhất đã lưu vì thế không vào CSDL.
 - **Lưu trữ:** Adafruit IO (gói Free) chỉ giữ mỗi điểm 30 ngày; dữ liệu lâu dài nằm trong MySQL. Backend phải chạy ít nhất một lần trong 30 ngày kể từ khi dữ liệu được gửi để đọc bù kịp.
 
 Log khi chạy bình thường:
@@ -583,6 +613,11 @@ Log khi chạy bình thường:
 | `Không đọc bù được feed a2-nhiet-do: ... 404 ...` | Feed có trong CSDL nhưng chưa tạo trên Adafruit IO (bình thường với dữ liệu mẫu) |
 | `Đọc bù xong, bắt đầu nhận dữ liệu tức thời.` | Bắt đầu nhận tin MQTT |
 | `Nhận a1-nhiet-do = -19.6 (...)` | Một điểm mới nhận qua MQTT đã được lưu |
+| `Đã tạo feed a2-thu trên Adafruit IO.` | Feed được tạo khi đăng ký thiết bị |
+| `Bắt đầu nghe feed ...` / `Ngừng nghe feed ...` | Nghe hoặc bỏ nghe feed theo sự kiện, không cần khởi động lại |
+| `Trạng thái bo mạch 30:83:...\|100\|...: cập nhật N thiết bị.` | Một tin `trang-thai` đã cập nhật N thiết bị cùng MAC |
+| `Bỏ qua trạng thái của bo mạch chưa đăng ký: ...` | MAC chưa có trong CSDL (kiểm tra `dia_chi_mac`) |
+| `Bỏ qua tin trạng thái không hợp lệ: ...` | Tin `trang-thai` sai định dạng hoặc pin ngoài 0–100 |
 | `Bỏ qua dữ liệu không hợp lệ từ ...` | Điểm dữ liệu lỗi bị bỏ qua |
 | `Lỗi kết nối Adafruit IO (...), thử kết nối lại sau 5s...` | Lỗi bất kỳ trong vòng lặp; xem tên loại lỗi trong ngoặc |
 
@@ -595,14 +630,17 @@ ws://<host>/api/ws/storage-rooms/{room_id}?user_id=<ma_nguoi_dung>
 ```
 
 - Bị từ chối khi người dùng không tồn tại, bị khóa, thiếu `user_id`, hoặc phòng ngoài phạm vi. Backend từ chối trước khi bắt tay xong, nên trình duyệt báo mã đóng **1006** và log uvicorn ghi `403 [rejected]`.
-- Chỉ nhận dữ liệu của các thiết bị **thuộc phòng đó tại lúc kết nối**. Thiết bị mới thêm vào phòng cần kết nối lại (sẽ cải thiện ở nhiệm vụ 14.2).
-- Hiện chỉ gửi sự kiện `telemetry.created` (mục "Sự kiện nội bộ").
-- Mỗi tin có dạng (thời gian cùng định dạng với REST):
+- Danh sách thiết bị của phòng lấy từ CSDL lúc có người mở phòng (bỏ thiết bị `NGUNG_SU_DUNG`), sau đó **tự cập nhật** theo sự kiện `device.*`: thiết bị mới đăng ký, chuyển vào hoặc chuyển ra, ngừng hoặc dùng lại có hiệu lực ngay, không cần kết nối lại (nhiệm vụ 14.2).
+- Các loại tin gửi xuống: `telemetry.created`, `device.status_changed`, `device.created`, `device.updated`, `device.deactivated`, `device.activated`. Sự kiện `device.updated` khi chuyển phòng được gửi tới **cả phòng cũ và phòng mới**.
+- Mỗi tin có dạng `{"event": ..., "data": {...}}` (thời gian cùng định dạng với REST), ví dụ:
 
   ```json
   {"event": "telemetry.created",
    "data": {"ma_thiet_bi": 1, "feed_key": "a1-nhiet-do",
             "gia_tri_thong_so": -19.6, "thoi_gian_ghi": "2026-11-24T19:07:11+00:00"}}
+  {"event": "device.status_changed",
+   "data": {"ma_thiet_bi": 12, "ma_phong_kho": 1, "ten_thiet_bi": "Quạt A1",
+            "trang_thai_hoat_dong": "MAT_KET_NOI", "thoi_gian_cap_nhat": "2026-12-26T05:00:00+00:00"}}
   ```
 
 Cách dùng ở dashboard phòng ("ảnh chụp + dòng cập nhật"):
@@ -636,6 +674,20 @@ function ketNoi(roomId, userId, ten) {
 | T6 | `ketNoi(1, 10, ...)`, `ketNoi(1, 999, ...)`, `ketNoi(1, null, ...)` | – | Cả ba bị từ chối (bị khóa, không tồn tại, thiếu `user_id`) |
 | T7 | `t7a = ketNoi(1, 1, "T7a")`, `t7b = ketNoi(1, 1, "T7b")` | `a1-do-am` | Cả hai cùng nhận |
 | T8 | `t7a.close()` | `a1-do-am` | T7a đóng (mã 1005); T7b vẫn nhận; log uvicorn không lỗi |
+
+Kịch bản nhiệm vụ 14.1–14.3, với `p1 = ketNoi(1, 1, "P1")`, `p2 = ketNoi(2, 1, "P2")`:
+
+| # | Làm | Mong đợi |
+|---|---|---|
+| 1 | Đăng ký cảm biến vào phòng 2 | Log `Đã tạo feed`, `Bắt đầu nghe feed`; P2 nhận `device.created` |
+| 2 | Add Data vào feed đó | P2 nhận `device.status_changed` (`HOAT_DONG`) và `telemetry.created` |
+| 3 | `PUT /api/devices/{id}` chuyển sang phòng 1 | P1 và P2 cùng nhận `device.updated`; dữ liệu sau đó chỉ đến P1 |
+| 4 | `DELETE` rồi `PATCH .../activate` | `Ngừng nghe feed` / `Bắt đầu nghe feed`; điểm gửi lúc bị ngừng được đọc bù khi dùng lại |
+| 5 | Gửi `MAC\|pin\|RSSI\|thời gian chạy` lên `trang-thai` (mục A7 `firmware/adafruit.http`) | Mọi thiết bị cùng MAC có pin mới, `HOAT_DONG`; MAC lạ hoặc tin sai chỉ ghi log |
+| 6 | Ngừng gửi `trang-thai` quá ngưỡng | Quạt (thiết bị điều khiển) chuyển `MAT_KET_NOI`, có cảnh báo loại 3 |
+| 7 | Tắt backend, gửi điểm, chờ quá ngưỡng, bật lại | Điểm được đọc bù nhưng thiết bị vẫn `MAT_KET_NOI` |
+
+Để thử nhanh ca 6 và 7, tạm hạ ngưỡng: `UPDATE RuleEngine SET gioi_han_tren = 60 WHERE ma_xu_ly = 'CANH_BAO_MAT_KET_NOI';`, thử xong trả về `300`.
 
 ## Migration liên quan đến backend
 
@@ -697,21 +749,21 @@ Thiết bị thật đang dùng feed `a1-nhiet-do` (thiết bị 1), `a1-do-am` 
 
 ## Hạn chế hiện tại
 
-- **`device_monitor` tạm chỉ xét cảm biến**, và thiết bị điều khiển luôn hiện `HOAT_DONG`, vì chưa đọc feed `trang-thai` (nhiệm vụ 14.3).
-- **Thiết bị mới đăng ký hoặc vừa ngừng sử dụng** chỉ được `iot_gateway` nghe hoặc bỏ nghe sau khi khởi động lại backend; feed trên Adafruit IO phải tự tạo (nhiệm vụ 14.1).
-- **Thiết bị chưa từng gửi dữ liệu** (`thoi_gian_hoat_dong_lan_cuoi = NULL`) không bị `device_monitor` xét.
-- **Sự kiện `device.status_changed`, `message.created`, `message.confirmed` chưa đến trình duyệt**, vì chưa có WebSocket theo người dùng; frontend phải hỏi lại định kỳ.
-- **Danh sách thiết bị của WebSocket** chỉ lấy lúc kết nối: thiết bị mới đăng ký hoặc chuyển phòng cần kết nối lại (nhiệm vụ 14.2).
+- **Trạng thái thiết bị điều khiển phụ thuộc feed `trang-thai`:** bo mạch phải gửi tin đều đặn (ít nhất một lần trong ngưỡng 300 giây) và `dia_chi_mac` phải trùng MAC bo mạch gửi lên; nếu không, quạt, máy nén sẽ hiện `MAT_KET_NOI`.
+- **Thiết bị chưa từng có tín hiệu** (`thoi_gian_hoat_dong_lan_cuoi = NULL`) ở `MAT_KET_NOI` và không bị `device_monitor` tạo cảnh báo.
+- **Điểm gửi lùi giờ trước điểm mới nhất đã lưu không vào CSDL** (mục "Thu nhận dữ liệu").
+- **Một lỗi CSDL khi lưu một điểm làm ngắt và kết nối lại toàn bộ phần thu nhận** (thiết kế từ nhiệm vụ 8), ví dụ khi chưa migrate V5, V6.
+- **Ngừng sử dụng thiết bị không xóa feed trên Adafruit IO**; feed vẫn tính vào hạn mức 10 feed.
+- **`message.created`, `message.confirmed` chưa đến trình duyệt**, vì chưa có WebSocket theo người dùng; frontend phải hỏi lại định kỳ.
 - **Thông báo lỗi của API phòng kho** (`storage_rooms.py`, phần tạo, sửa, xóa) còn tiếng Việt, chưa theo quy ước tiếng Anh.
 - **Tài khoản mới chưa gán phòng** không hiện với chủ doanh nghiệp và không nhắn tin được cho tới khi được gán phòng.
 - **Xác thực tạm thời** qua `X-User-Id`/`?user_id=` (nhiệm vụ 6, 6.1).
 
 ## Việc tiếp theo
 
-- Nhiệm vụ 14.1: `iot_gateway` nghe sự kiện `device.*` để đăng ký hoặc hủy feed MQTT không cần khởi động lại; tự tạo feed trên Adafruit IO, báo lỗi rõ khi vượt hạn mức 10 feed.
-- Nhiệm vụ 14.2: WebSocket cập nhật danh sách thiết bị theo sự kiện `device.*`.
-- Nhiệm vụ 14.3: đọc feed `trang-thai` (pin, thời gian hoạt động theo MAC). Xong thì bỏ điều kiện chỉ xét cảm biến trong `device_monitor`, đổi `initial_status()` cho thiết bị điều khiển sang `MAT_KET_NOI`, gom việc cập nhật trạng thái thiết bị về một hàm dùng chung.
-- WebSocket: gửi đúng tên sự kiện, nghe `device.status_changed`; thêm kênh theo người dùng cho `message.created` và `message.confirmed`.
+- WebSocket theo người dùng cho `message.created` và `message.confirmed`.
+- Frontend: xử lý các sự kiện WebSocket mới, màn hình quản lý thiết bị (`docs/FRONTEND_INTEGRATION.md`).
+- Firmware: gửi feed `trang-thai` đúng định dạng, in MAC khi khởi động (`firmware/BACKEND_INTEGRATION.md`).
 - Nhiệm vụ 7.1: tái cấu trúc `iot_gateway.py` thành `app/iot/` theo mẫu Adapter (`IoTAdapter`, `AdafruitAdapter`, `FakeAdapter`, chọn qua `IOT_PROVIDER`).
 - Nhiệm vụ 10: điều khiển thiết bị (`POST /api/devices/{device_id}/commands`).
 - API cảnh báo: danh sách cảnh báo của phòng, xử lý cảnh báo.
@@ -729,7 +781,11 @@ Thiết bị thật đang dùng feed `a1-nhiet-do` (thiết bị 1), `a1-do-am` 
 | `ModuleNotFoundError: No module named 'apscheduler'` (hoặc `'bcrypt'`) | Chưa cài lại thư viện sau khi pull module giai đoạn 2 | `pip install -r requirements-dev.txt`; nếu `requirements.txt` chưa có thì thêm `apscheduler>=3.10,<4` và `bcrypt` |
 | `NotImplementedError` (`add_reader`) ở phần Adafruit | Windows, chạy uvicorn không có `--reload` | Thêm `--reload` hoặc dùng `python dev_server.py` |
 | Log lặp lại `Lỗi kết nối Adafruit IO (OperationalError...)` kèm `3819` / `Check constraint ... is violated` | CSDL chưa migrate V5, V6; đóng cảnh báo mất kết nối bị từ chối | `docker compose run --rm flyway migrate`, kiểm tra `flyway info` có V5, V6 `Success` |
-| Thiết bị vừa đăng ký ở `MAT_KET_NOI` mãi, không có bản ghi | Feed chưa tạo trên Adafruit IO, hoặc backend chưa khởi động lại sau khi đăng ký (chưa có 14.1) | Tạo feed đúng `feed_key`, khởi động lại backend, xem log `đang nghe N feed` có feed mới |
+| Thiết bị vừa đăng ký ở `MAT_KET_NOI` mãi, không có bản ghi | Bo mạch chưa gửi lên đúng `feed_key`; hoặc phần thu nhận đang kết nối lại liên tục vì lỗi khác | Xem log có `Bắt đầu nghe feed ...` và `Nhận ...`; kiểm tra trang feed trên Adafruit có điểm mới |
+| Quạt, máy nén hiện `MAT_KET_NOI` dù bo mạch đang chạy | Bo mạch không gửi `trang-thai`, hoặc `dia_chi_mac` không trùng MAC bo mạch gửi lên | Xem log `Trạng thái bo mạch ...` hay `Bỏ qua trạng thái của bo mạch chưa đăng ký`; sửa MAC bằng `PUT /api/devices/{id}` |
+| Đăng ký thiết bị trả 409 `Adafruit IO feed limit reached` | Tài khoản đã đủ hạn mức feed | Xóa feed thử hoặc feed của thiết bị đã ngừng trên io.adafruit.com |
+| Đăng ký thiết bị trả 502 | Backend không gọi được Adafruit IO (mạng, khóa sai) | Kiểm tra `AIO_USERNAME`, `AIO_KEY`, kết nối mạng |
+| Uvicorn báo `ModuleNotFoundError: No module named 'app'` | Chạy uvicorn ngoài thư mục `backend/` | `cd backend` rồi chạy lại, hoặc thêm `--app-dir backend` |
 | Xóa phòng kho trả 409 | Phòng còn thiết bị (kể cả đã ngừng sử dụng) hoặc nhân viên được phân công | Chuyển thiết bị sang phòng khác (`PUT /api/devices/{id}`), gỡ phân công nhân viên |
 | `GET /api/users/me` trả 422 | Router `users` gắn trước `auth` trong `main.py` | Gắn router `auth` trước `users` |
 | Chủ doanh nghiệp không thấy tài khoản vừa tạo trong `GET /api/users` | Tài khoản chưa được gán phòng nên chưa là cấp dưới | Gán phòng (`ds_ma_phong_kho` cho nhân viên, `ma_nguoi_quan_ly` của phòng cho quản lý) |
