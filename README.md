@@ -359,3 +359,41 @@ Chi tiết từng bảng, các ràng buộc ngữ nghĩa (RB01–RB28; RB29 bổ
 | Adafruit IO trả `404` | Sai username hoặc feed key | Đối chiếu bảng mục 6.2 |
 | Adafruit IO trả `429` / có tin ở topic `throttle` | Vượt 30 điểm/phút trên cả tài khoản | Chờ khoảng 1 phút; dừng các script gửi lặp |
 | Firmware nhận `ON`/`OFF` thay vì `1`/`0` | Toggle trên dashboard để giá trị mặc định | Đặt On = `1`, Off = `0` |
+
+---
+
+## 13. Tài liệu bàn giao Backend cho FE (Mục 8, 9, 10, 11, 16, 17, 18, 20, 22)
+
+### 13.1. Chạy FastAPI Backend
+
+```powershell
+cd backend
+.\.venv\Scripts\Activate.ps1
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+- **Swagger UI:** `http://127.0.0.1:8000/docs`
+- **Health check:** `GET http://127.0.0.1:8000/api/health`
+
+### 13.2. Quy ước xác thực & mã lỗi
+
+- Gửi header `Authorization: Bearer <access_token>` cho mọi API nghiệp vụ.
+
+| Mã lỗi | Nguyên nhân |
+| --- | --- |
+| `401` | Thiếu hoặc hết hạn token |
+| `403` | Ngoài phạm vi kho, tài khoản `BI_KHOA`, hoặc trigger MySQL `1644` từ chối phân công chấm công |
+| `404` | Không tìm thấy thiết bị / lịch trình / cảnh báo |
+| `409` | Xung đột nghiệp vụ: overlap lịch trình, thiết bị `MAT_KET_NOI`, trùng ca mở, giao ca khi không có ca mở, chuyển trạng thái cảnh báo không hợp lệ |
+
+### 13.3. Bảng Endpoints chính
+
+| Mục | Module (`backend/app/`) | Endpoints | Ghi chú cho FE |
+| --- | --- | --- | --- |
+| 8, 9 | `device_control.py` | `POST /api/devices/{device_id}/commands` | Khóa / cảnh báo khi thiết bị `MAT_KET_NOI`; hiển thị `detail` khi nhận `409` |
+| 10, 11 | `storage_rooms.py` | `GET /api/storage-rooms` | Lọc nhà kho / phòng kho theo phạm vi người dùng |
+| 16 | `schedule_service.py` | `GET/POST/... /api/schedules` | Hỗ trợ khung giờ qua nửa đêm; bắt lỗi `409` khi trùng lịch |
+| 17 | `telemetry_health.py` | `GET /api/telemetry/stale` | Hiển thị badge mất kết nối |
+| 18 | `alerts.py` | `GET /api/alerts` <br> `GET/PATCH /api/alerts/{alert_id}` | Lọc theo `ma_phong_kho`, trạng thái; bắt lỗi `409` khi chuyển trạng thái sai |
+| 20 | `audit_logs.py` | `GET /api/audit-logs/operations` <br> `GET /api/audit-logs/alerts` | Phân trang bằng `limit`, `offset`, `total`; lọc `actor_type` |
+| 22 | `attendance.py` | `GET /api/attendance` <br> `POST /api/attendance/check-in` <br> `POST /api/attendance/check-out` | Dựa vào `ca_dang_mo == 1` để bật nút Giao ca; xử lý lỗi `403` / `409` |

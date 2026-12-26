@@ -10,6 +10,11 @@ class Configuration(BaseSettings):
     db_user: str  # = "app"
     db_password: str  # = ""
     cors_origins: str  # = "http://localhost:5173"
+    
+    # Cấu hình JWT xác thực
+    jwt_secret_key: str = "change-me-in-env"
+    jwt_expire_minutes: int = 60
+    jwt_algorithm: str = "HS256"
 
     # Cấu hình Adafruit IO
     aio_username: str = ""
