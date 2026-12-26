@@ -1,7 +1,7 @@
 """CLI tạo tài khoản Chủ doanh nghiệp đầu tiên cho bản triển khai mới.
 
 Cách chạy (trong thư mục backend/):
-    python -m app.khoi_tao_chu
+    python -m app.create_owner
 """
 
 import asyncio

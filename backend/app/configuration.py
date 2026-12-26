@@ -16,6 +16,7 @@ class Configuration(BaseSettings):
     aio_key: str = ""
     aio_mqtt_host: str = "io.adafruit.com"
     aio_mqtt_port: int = 8883
+    aio_feed_limit: int = 10
     aio_feed_phan_hoi: str = "phan-hoi"
     aio_feed_trang_thai: str = "trang-thai"
     aio_feed_canh_bao: str = "canh-bao"

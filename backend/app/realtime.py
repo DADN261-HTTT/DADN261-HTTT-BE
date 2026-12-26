@@ -1,5 +1,7 @@
 """Quản lý kết nối WebSocket và đẩy dữ liệu cảm biến mới theo thời gian thực."""
 
+from functools import partial
+
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from sqlalchemy import text
 
@@ -12,27 +14,57 @@ router = APIRouter(prefix="/api", tags=["Realtime"])
 
 class RealtimeManager:
     def __init__(self) -> None:
-        self._connections: dict[WebSocket, set[int]] = {}
+        self._rooms: dict[WebSocket, int] = {}
+        self._room_devices: dict[int, set[int]] = {}
 
-    async def connect(self, ws: WebSocket, device_ids: set[int]) -> None:
+    async def connect(self, ws: WebSocket, room_id: int, device_ids: set[int]) -> None:
         await ws.accept()
-        self._connections[ws] = device_ids
+        self._rooms[ws] = room_id
+        self._room_devices[room_id] = device_ids
 
     def disconnect(self, ws: WebSocket) -> None:
-        self._connections.pop(ws, None)
+        room_id = self._rooms.pop(ws, None)
+        if room_id is not None and room_id not in self._rooms.values():
+            self._room_devices.pop(room_id, None)
 
-    async def broadcast(self, event: dict) -> None:
-        for ws, device_ids in list(self._connections.items()):
-            if event["ma_thiet_bi"] not in device_ids:
+    async def send_to_room(self, room_id: int, event_name: str, data: dict) -> None:
+        for ws, ws_room_id in list(self._rooms.items()):
+            if ws_room_id != room_id:
                 continue
             try:
-                await ws.send_json({"event": "telemetry.created", "data": event})
-            except Exception:  # noqa: BLE001 - gửi thất bại vì bất kỳ lý do gì thì coi như đã ngắt kết nối
+                await ws.send_json({"event": event_name, "data": data})
+            except Exception:
                 self.disconnect(ws)
+
+    async def on_telemetry(self, data: dict) -> None:
+        """telemetry.created: gửi tới phòng đang chứa thiết bị."""
+        for room_id, device_ids in list(self._room_devices.items()):
+            if data["ma_thiet_bi"] in device_ids:
+                await self.send_to_room(room_id, "telemetry.created", data)
+
+    async def on_device_status_changed(self, data: dict) -> None:
+        """thiết bị báo trạng thái mới cho phòng chứa"""
+        await self.send_to_room(data["ma_phong_kho"], "device.status_changed", data)
+
+    async def on_device_changed(self, event_name: str, data: dict) -> None:
+        """device.created/activated/updated/deactivated: cập nhật danh sách thiết bị của phòng.
+        Sự kiện được gửi tới phòng cũ và phòng mới để frontend tải lại danh sách thiết bị.
+        """
+        device_id, room_id = data["ma_thiet_bi"], data["ma_phong_kho"]
+        for device_ids in self._room_devices.values():
+            device_ids.discard(device_id)
+        if data["trang_thai_hoat_dong"] != "NGUNG_SU_DUNG" and room_id in self._room_devices:
+            self._room_devices[room_id].add(device_id)
+
+        for target_room_id in {room_id, data.get("ma_phong_kho_cu", room_id)}:
+            await self.send_to_room(target_room_id, event_name, data)
 
 
 realtime_manager = RealtimeManager()
-event_bus.subscribe("telemetry.created", realtime_manager.broadcast)
+event_bus.subscribe("telemetry.created", realtime_manager.on_telemetry)
+event_bus.subscribe("device.status_changed", realtime_manager.on_device_status_changed)
+for _event_name in ("device.created", "device.activated", "device.updated", "device.deactivated"):
+    event_bus.subscribe(_event_name, partial(realtime_manager.on_device_changed, _event_name))
 
 
 @router.websocket("/ws/storage-rooms/{room_id}")
@@ -49,12 +81,15 @@ async def ws_storage_room(ws: WebSocket, room_id: int, user_id: int):
             await ws.close(code=1008)
             return
         result = await session.execute(
-            text("SELECT ma_thiet_bi FROM ThietBiIot WHERE ma_phong_kho = :room_id"),
+            text("""
+                SELECT ma_thiet_bi FROM ThietBiIot
+                WHERE ma_phong_kho = :room_id AND trang_thai_hoat_dong <> 'NGUNG_SU_DUNG'
+            """),
             {"room_id": room_id},
         )
         device_ids = set(result.scalars().all())
 
-    await realtime_manager.connect(ws, device_ids)
+    await realtime_manager.connect(ws, room_id, device_ids)
     try:
         while True:
             await ws.receive_text()  # giữ kết nối; phát hiện khi trình duyệt đóng
