@@ -1,17 +1,13 @@
-import bcrypt
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy import bindparam, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import MANAGER, OPERATOR, OWNER, get_current_user, get_room_ids
+from app.auth_security import hash_password
 from app.database import get_session
 
 router = APIRouter(prefix="/api", tags=["Users & Roles"])
-
-
-def hash_password(raw_password: str) -> str:
-    return bcrypt.hashpw(raw_password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
 
 
 class UserCreate(BaseModel):
@@ -81,10 +77,14 @@ async def list_roles(
 ):
     """Danh sách vai trò trong hệ thống."""
     rows = (
-        await session.execute(
-            text("SELECT ma_vai_tro, ten_vai_tro, thong_tin_mo_ta FROM VaiTro ORDER BY ma_vai_tro")
+        (
+            await session.execute(
+                text("SELECT ma_vai_tro, ten_vai_tro, thong_tin_mo_ta FROM VaiTro ORDER BY ma_vai_tro")
+            )
         )
-    ).mappings().all()
+        .mappings()
+        .all()
+    )
     return [dict(r) for r in rows]
 
 
@@ -124,17 +124,21 @@ async def get_user_detail(
         raise HTTPException(404, "User not found")
 
     row = (
-        await session.execute(
-            text("""
+        (
+            await session.execute(
+                text("""
                 SELECT nd.ma_nguoi_dung, nd.ten_nguoi_dung, nd.thong_tin_dang_nhap,
                        nd.trang_thai_tai_khoan, nd.ma_vai_tro, vt.ten_vai_tro
                 FROM NguoiDung nd
                 JOIN VaiTro vt ON vt.ma_vai_tro = nd.ma_vai_tro
                 WHERE nd.ma_nguoi_dung = :id
             """),
-            {"id": target_id},
+                {"id": target_id},
+            )
         )
-    ).mappings().first()
+        .mappings()
+        .first()
+    )
     if row is None:
         raise HTTPException(404, "User not found")
 

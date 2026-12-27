@@ -1,40 +1,44 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import bcrypt
 import jwt
-from pwdlib import PasswordHash
 
-password_hasher = PasswordHash.recommended()
+from app.configuration import config
 
 
 def hash_password(plain_password: str) -> str:
-    return password_hasher.hash(plain_password)
+    return bcrypt.hashpw(plain_password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    return password_hasher.verify(plain_password, hashed_password)
+    try:
+        return bcrypt.checkpw(plain_password.encode("utf-8"), hashed_password.encode("utf-8"))
+    except ValueError:  # mật khẩu quá 72 byte hoặc chuỗi băm trong CSDL không hợp lệ
+        return False
 
 
-def create_access_token(
-    subject: str | int,
-    secret_key: str,
-    role: str,
-    permissions: list[str],
-    expires_minutes: int = 60,
-    algorithm: str = "HS256",
-) -> str:
-    now = datetime.now(timezone.utc)
+def create_access_token(user_id: int, role: int) -> str:
+    now = datetime.now(UTC)
     payload: dict[str, Any] = {
-        "sub": str(subject),
+        "sub": str(user_id),
         "role": role,
-        "permissions": permissions,
-        "iat": int(now.timestamp()),
-        "exp": int((now + timedelta(minutes=expires_minutes)).timestamp()),
+        "iat": now,
+        "exp": now + timedelta(minutes=config.jwt_expire_minutes),
     }
-    return jwt.encode(payload, secret_key, algorithm=algorithm)
+    return jwt.encode(payload, config.jwt_secret_key, algorithm=config.jwt_algorithm)
 
 
-def decode_access_token(token: str, secret_key: str, algorithm: str = "HS256") -> dict[str, Any]:
-    return jwt.decode(token, secret_key, algorithms=[algorithm])
+def decode_access_token(token: str) -> int | None:
+    try:
+        payload = jwt.decode(
+            token,
+            config.jwt_secret_key,
+            algorithms=[config.jwt_algorithm],
+            options={"require": ["sub", "exp"]},
+        )
+        return int(payload["sub"])
+    except (jwt.PyJWTError, ValueError):
+        return None

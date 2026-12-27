@@ -2,8 +2,7 @@
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-import jwt
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,23 +15,32 @@ bearer_scheme = HTTPBearer(auto_error=False)
 
 OWNER, MANAGER, OPERATOR = 1, 2, 3
 
+_OPERATOR_PERMISSIONS = ["room:read", "device:control", "message:send"]
+_MANAGER_PERMISSIONS = [*_OPERATOR_PERMISSIONS, "alert:manage", "rule:manage", "schedule:manage"]
+_OWNER_PERMISSIONS = [*_MANAGER_PERMISSIONS, "user:manage", "warehouse:manage", "device:manage"]
 ROLE_PERMISSIONS: dict[int, list[str]] = {
-    OWNER: ["warehouse:read", "room:read", "device:control", "alert:manage", "user:manage"],
-    MANAGER: ["warehouse:read", "room:read", "device:control", "alert:manage"],
-    OPERATOR: ["warehouse:read", "room:read", "device:control"],
+    OWNER: _OWNER_PERMISSIONS,
+    MANAGER: _MANAGER_PERMISSIONS,
+    OPERATOR: _OPERATOR_PERMISSIONS,
 }
 
 
 class LoginRequest(BaseModel):
-    thong_tin_dang_nhap: str
-    mat_khau: str
+    thong_tin_dang_nhap: str = Field(min_length=1, max_length=50)
+    mat_khau: str = Field(min_length=1, max_length=100)
 
 
 class LoginResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
-    role: int
+    expires_in: int
+    user_id: int
+    role_id: int
     permissions: list[str]
+
+
+def _unauthorized(detail: str) -> HTTPException:
+    return HTTPException(401, detail, headers={"WWW-Authenticate": "Bearer"})
 
 
 @router.post("/auth/login", response_model=LoginResponse, tags=["Auth"])
@@ -48,68 +56,59 @@ async def login(payload: LoginRequest, session: AsyncSession = Depends(get_sessi
         {"login_info": payload.thong_tin_dang_nhap},
     )
     row = result.first()
-    if row is None:
-        raise HTTPException(401, "Sai thông tin đăng nhập hoặc mật khẩu")
+
+    if row is None or not row.mat_khau or not verify_password(payload.mat_khau, row.mat_khau):
+        raise _unauthorized("Invalid login or password")
 
     if row.trang_thai_tai_khoan == "BI_KHOA":
-        raise HTTPException(403, "Tài khoản đã bị khóa")
+        raise HTTPException(403, "Account is locked")
 
-    if not row.mat_khau or not verify_password(payload.mat_khau, row.mat_khau):
-        raise HTTPException(401, "Sai thông tin đăng nhập hoặc mật khẩu")
-
-    permissions = ROLE_PERMISSIONS.get(row.ma_vai_tro, [])
-    token = create_access_token(
-        subject=row.ma_nguoi_dung,
-        secret_key=config.jwt_secret_key,
-        role=row.ma_vai_tro,
-        permissions=permissions,
-        expires_minutes=config.jwt_expire_minutes,
-        algorithm=config.jwt_algorithm,
-    )
     return LoginResponse(
-        access_token=token,
-        role=row.ma_vai_tro,
-        permissions=permissions,
+        access_token=create_access_token(row.ma_nguoi_dung, row.ma_vai_tro),
+        expires_in=config.jwt_expire_minutes * 60,
+        user_id=row.ma_nguoi_dung,
+        role_id=row.ma_vai_tro,
+        permissions=ROLE_PERMISSIONS.get(row.ma_vai_tro, []),
     )
 
 
-async def get_current_user(
-    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
-    legacy_user_id: int | None = Header(default=None, alias="X-User-Id"),
-    session: AsyncSession = Depends(get_session),
-) -> dict:
-    user_id: int | None = None
-    permissions: list[str] = []
+def resolve_user_id(token: str | None, dev_user_id: int | None) -> int:
+    """Đọc mã người dùng từ access token JWT; chỉ sử dụng X-User-Id / ?user_id= khi AUTH_VIA_HEADER=true trong quá trình thử FE."""
+    if token:
+        user_id = decode_access_token(token)
+        if user_id is None:
+            raise _unauthorized("Invalid or expired token")
+        return user_id
+    if config.auth_via_header and dev_user_id is not None:
+        return dev_user_id
+    raise _unauthorized("Not authenticated")
 
-    if credentials is not None:
-        try:
-            payload = decode_access_token(
-                credentials.credentials,
-                config.jwt_secret_key,
-                algorithm=config.jwt_algorithm,
-            )
-            user_id = int(payload["sub"])
-            permissions = list(payload.get("permissions", []))
-        except (jwt.PyJWTError, KeyError, ValueError):
-            raise HTTPException(401, "Token không hợp lệ hoặc đã hết hạn")
-    elif legacy_user_id is not None:
-        user_id = legacy_user_id
-    else:
-        raise HTTPException(401, "Thiếu token xác thực")
 
+async def load_user(session: AsyncSession, user_id: int) -> dict:
+    """Đọc trạng thái tài khoản và vai trò người dùng từ CSDL"""
     result = await session.execute(
-        text("SELECT ma_vai_tro, trang_thai_tai_khoan FROM NguoiDung WHERE ma_nguoi_dung = :id"),
+        text("SElECT ma_vai_tro, trang_thai_tai_khoan FROM NguoiDung WHERE ma_nguoi_dung = :id"),
         {"id": user_id},
     )
     row = result.first()
     if row is None:
-        raise HTTPException(401, "Người dùng không tồn tại")
+        raise _unauthorized("User not found")
     if row.trang_thai_tai_khoan == "BI_KHOA":
-        raise HTTPException(403, "Tài khoản đã bị khóa")
-    if not permissions:
-        permissions = ROLE_PERMISSIONS.get(row.ma_vai_tro, [])
+        raise HTTPException(403, "Account is locked")
+    return {
+        "user_id": user_id,
+        "role": row.ma_vai_tro,
+        "permissions": ROLE_PERMISSIONS.get(row.ma_vai_tro, []),
+    }
 
-    return {"user_id": user_id, "role": row.ma_vai_tro, "permissions": permissions}
+
+async def get_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    dev_user_id: int | None = Header(default=None, alias="X-User-Id"),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    token = credentials.credentials if credentials else None
+    return await load_user(session, resolve_user_id(token, dev_user_id))
 
 
 async def get_room_ids(session: AsyncSession, user: dict) -> list[int]:
@@ -131,8 +130,16 @@ async def get_me(
     user: dict = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
+    result = await session.execute(
+        text("SELECT ten_nguoi_dung, thong_tin_dang_nhap FROM NguoiDung WHERE ma_nguoi_dung = :id"),
+        {"id": user["user_id"]},
+    )
+    row = result.first()
     return {
         "ma_nguoi_dung": user["user_id"],
+        "ten_nguoi_dung": row.ten_nguoi_dung,
+        "thong_tin_dang_nhap": row.thong_tin_dang_nhap,
         "ma_vai_tro": user["role"],
+        "ds_quyen": user["permissions"],
         "ds_ma_phong_kho": await get_room_ids(session, user),
     }

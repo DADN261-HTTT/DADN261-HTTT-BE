@@ -5,7 +5,7 @@ from functools import partial
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from sqlalchemy import text
 
-from app.auth import get_current_user, get_room_ids
+from app.auth import get_room_ids, load_user, resolve_user_id
 from app.database import SessionLocal
 from app.event_bus import event_bus
 
@@ -68,12 +68,12 @@ for _event_name in ("device.created", "device.activated", "device.updated", "dev
 
 
 @router.websocket("/ws/storage-rooms/{room_id}")
-async def ws_storage_room(ws: WebSocket, room_id: int, user_id: int):
-    """TEMPORARY: user_id in the query string (browsers cannot set headers on a WebSocket).
-    Task 6 replaces it with ?token=<JWT>."""
+async def ws_storage_room(ws: WebSocket, room_id: int, token: str | None = None, user_id: int | None = None):
+    """Trình duyệt không gắn được header cho WebSocket nên JWT đi qua ?token=.
+    ?user_id= chỉ dùng được khi AUTH_VIA_HEADER=true (phát triển)."""
     async with SessionLocal() as session:
         try:
-            user = await get_current_user(user_id, session)
+            user = await load_user(session, resolve_user_id(token, user_id))
         except HTTPException:
             await ws.close(code=1008)  # 1008 = vi phạm chính sách: từ chối kết nối
             return
