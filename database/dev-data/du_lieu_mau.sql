@@ -9,7 +9,7 @@
 
 SET NAMES utf8mb4;
 SET @t0      = NOW();
-SET @mat_khau = '$2b$10$pe8BftNRcGDu0KPzR6JhquYW5NicmHvNWXLaVxpm4OdaL85gswfDK';
+SET @mat_khau = '$2b$10$axLEEFASIBBLrifp67vhouTkhBa7qCi0IsXgfEgmQE4Nez2SjENiG';
 
 START TRANSACTION;
 

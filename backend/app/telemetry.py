@@ -7,7 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import SessionLocal
-from app.device_status import mark_devices_alive
+from app.device_status import mark_devices_alive, publish_events
 from app.event_bus import event_bus
 
 
@@ -115,7 +115,6 @@ async def save_telemetry_point(
             },
         )
 
-    for payload in status_events:
-        await event_bus.publish("device.status_changed", payload)
+    await publish_events(status_events)
 
     return inserted

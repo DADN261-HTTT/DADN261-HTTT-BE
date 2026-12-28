@@ -11,7 +11,21 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import auth, device_management, devices, messages, realtime, storage_rooms, users, warehouses
+from app import (
+    auth,
+    device_control,
+    device_management,
+    devices,
+    messages,
+    realtime,
+    storage_rooms,
+    users,
+    warehouses,
+    attendance,
+    audit_logs,
+    alerts,
+    notifications,
+)
 from app.configuration import config
 from app.database import get_session
 from app.device_monitor import device_monitor
@@ -45,6 +59,11 @@ app.include_router(warehouses.router)
 app.include_router(users.router)
 app.include_router(messages.router)
 app.include_router(device_management.router)
+app.include_router(device_control.router)
+app.include_router(attendance.router)
+app.include_router(alerts.router)
+app.include_router(audit_logs.router)
+app.include_router(notifications.router)
 
 
 @app.get("/api/health", tags=["System"])

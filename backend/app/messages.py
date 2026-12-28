@@ -88,19 +88,24 @@ async def get_contact_ids(session: AsyncSession, user: dict) -> list[int]:
 async def _get_message(session: AsyncSession, message_id: int, user_id: int) -> dict:
     """Một tin nhắn mà người gọi là người gửi hoặc người nhận; không có thì 404."""
     row = (
-        await session.execute(
-            text(f"""
+        (
+            await session.execute(
+                text(f"""
                 SELECT {MESSAGE_COLUMNS}
                 {MESSAGE_JOINS}
                 WHERE tn.ma_tin_nhan = :id
                   AND (tn.ma_nguoi_gui = :uid OR tn.ma_nguoi_nhan = :uid)
             """),
-            {"id": message_id, "uid": user_id},
+                {"id": message_id, "uid": user_id},
+            )
         )
-    ).mappings().first()
+        .mappings()
+        .first()
+    )
     if row is None:
         raise HTTPException(404, "Message not found")
     return to_json_row(row)
+
 
 async def _publish_message_event(event: str, message: dict) -> None:
     """Phát sự kiện tin nhắn qua EventBus, thời gian đổi sang chuỗi ISO giống REST.

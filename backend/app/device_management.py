@@ -2,7 +2,7 @@
 - Chỉ chủ doanh nghiệp được thao tác
 - Thiết bị ngoài phạm vi trả 404, trong phạm vi nhưng vai trò khác chủ doanh nghiệp trả về 403.
 - feed_key duy nhất và không đổi sau khi đăng ký (lịch sử bản ghi gắn với feed).
-  dia_chi_mac không bắt buộc duy nhất: một bo mạch có thể là nhiều thiết bị logic (UC01-E1).
+  dia_chi_mac bắt buộc: một bo mạch có thể là nhiều thiết bị logic (UC01-E1).
 - Thay thiết bị hỏng = cập nhật dia_chi_mac trên cùng thiết bị, giữ nguyên lịch sử (UC01-A1).
 - Mỗi thay đổi phát một sự kiện device.* qua EventBus
 """
@@ -50,7 +50,7 @@ class DeviceCreate(BaseModel):
     ma_phan_loai: int
     ma_phong_kho: int
     feed_key: str = Field(..., min_length=1, max_length=100, pattern=FEED_KEY_PATTERN)
-    dia_chi_mac: str | None = None
+    dia_chi_mac: str = Field(..., min_length=1, max_length=17)
     vi_tri_trong_phong: str | None = Field(default=None, max_length=100)
 
     @field_validator("feed_key", mode="before")
@@ -220,7 +220,7 @@ async def update_device(
     return updated
 
 
-@router.delete("/devices/{devices_id}")
+@router.delete("/devices/{device_id}/deactivate")
 async def deactivate_device(
     device_id: int, user: dict = Depends(get_current_user), session: AsyncSession = Depends(get_session)
 ):
@@ -239,9 +239,9 @@ async def deactivate_device(
     await session.execute(
         text("""
         UPDATE NhatKiCanhBao
-        SET ma_nguoi_dung = :user_id, trang_thai_xu_ly ="DA_XU_LY",
+        SET ma_nguoi_dung = :user_id, trang_thai_xu_ly ='DA_XU_LY',
             thoi_gian_xu_ly= GREATEST(:now, thoi_gian_phat),
-            ghi_chu_xu_ly=" Thiết bị ngừng sử dụng"
+            ghi_chu_xu_ly='Thiết bị ngừng sử dụng'
         WHERE ma_thiet_bi =:id AND ma_rule IS NULL AND trang_thai_xu_ly <> 'DA_XU_LY'
         """),
         {"user_id": user["user_id"], "now": now_utc, "id": device_id},
@@ -253,7 +253,7 @@ async def deactivate_device(
     return updated
 
 
-@router.patch("/devices/{device_id}")
+@router.patch("/devices/{device_id}/activate")
 async def activate_device(
     device_id: int, user: dict = Depends(get_current_user), session: AsyncSession = Depends(get_session)
 ):
@@ -262,11 +262,13 @@ async def activate_device(
     _require_owner(user)
     if device["trang_thai_hoat_dong"] != "NGUNG_SU_DUNG":
         return device
+    if device["dia_chi_mac"] is None:  # thiết bị đăng ký trước khi MAC bắt buộc
+        raise HTTPException(409, "Set dia_chi_mac before activating this device")
     await session.execute(
         text(" UPDATE ThietBiIot SET trang_thai_hoat_dong = :status WHERE ma_thiet_bi=:id"),
         {"status": initial_status(), "id": device_id},
     )
     await session.commit()
     updated = await get_device(session, user, device_id)
-    await _publish_device_event("device.actiavted", updated)
+    await _publish_device_event("device.activated", updated)
     return updated

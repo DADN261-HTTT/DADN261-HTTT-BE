@@ -5,7 +5,7 @@ from functools import partial
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from sqlalchemy import text
 
-from app.auth import get_current_user, get_room_ids
+from app.auth import get_room_ids, load_user, resolve_user_id
 from app.database import SessionLocal
 from app.event_bus import event_bus
 
@@ -46,6 +46,10 @@ class RealtimeManager:
         """thiết bị báo trạng thái mới cho phòng chứa"""
         await self.send_to_room(data["ma_phong_kho"], "device.status_changed", data)
 
+    async def on_command_executed(self, data: dict) -> None:
+        """device.command_executed: báo kết quả lệnh cho mọi người đang xem phòng."""
+        await self.send_to_room(data["ma_phong_kho"], "device.command_executed", data)
+
     async def on_device_changed(self, event_name: str, data: dict) -> None:
         """device.created/activated/updated/deactivated: cập nhật danh sách thiết bị của phòng.
         Sự kiện được gửi tới phòng cũ và phòng mới để frontend tải lại danh sách thiết bị.
@@ -63,17 +67,24 @@ class RealtimeManager:
 realtime_manager = RealtimeManager()
 event_bus.subscribe("telemetry.created", realtime_manager.on_telemetry)
 event_bus.subscribe("device.status_changed", realtime_manager.on_device_status_changed)
-for _event_name in ("device.created", "device.activated", "device.updated", "device.deactivated"):
+event_bus.subscribe("device.command_executed", realtime_manager.on_command_executed)
+for _event_name in (
+    "device.command_executed",
+    "device.state_changed",
+    "alert.created",
+    "alert.resolved",
+    "alert.escalated",
+):
     event_bus.subscribe(_event_name, partial(realtime_manager.on_device_changed, _event_name))
 
 
 @router.websocket("/ws/storage-rooms/{room_id}")
-async def ws_storage_room(ws: WebSocket, room_id: int, user_id: int):
-    """TEMPORARY: user_id in the query string (browsers cannot set headers on a WebSocket).
-    Task 6 replaces it with ?token=<JWT>."""
+async def ws_storage_room(ws: WebSocket, room_id: int, token: str | None = None, user_id: int | None = None):
+    """Trình duyệt không gắn được header cho WebSocket nên JWT đi qua ?token=.
+    ?user_id= chỉ dùng được khi AUTH_VIA_HEADER=true (phát triển)."""
     async with SessionLocal() as session:
         try:
-            user = await get_current_user(user_id, session)
+            user = await load_user(session, resolve_user_id(token, user_id))
         except HTTPException:
             await ws.close(code=1008)  # 1008 = vi phạm chính sách: từ chối kết nối
             return
