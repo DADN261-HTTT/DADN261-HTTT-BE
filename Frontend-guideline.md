@@ -1,16 +1,17 @@
 # Frontend ↔ Backend: thay đổi theo nhiệm vụ 6, 10, 14, 17, 18, 20, 22
 
-Tài liệu dành cho người làm frontend (repo `fresh-food-storage-frontend`). Nội dung: những gì backend mới có sau các nhiệm vụ 6, 6.1 (đăng nhập JWT), 10 (điều khiển thiết bị), 14, 14.1–14.3 (quản lý thiết bị, trạng thái), 17 (thông báo cảnh báo), 18 (xem, leo thang, xử lý cảnh báo), 20 (nhật kí), 22 (chấm công), và frontend cần sửa hoặc làm thêm. Các API đọc đã nối và quy ước thời gian: xem mục "Hướng dẫn cho frontend" trong `README.md`.
+Tài liệu dành cho người làm frontend (repo `fresh-food-storage-frontend`). Nội dung: những gì backend mới có sau các nhiệm vụ 6, 6.1 (đăng nhập JWT), 10 (điều khiển thiết bị), 14, 14.1–14.3 (quản lý thiết bị, trạng thái), 17 (thông báo cảnh báo), 18 (xem, leo thang, xử lý cảnh báo, kênh thông báo theo người dùng), 20 (nhật kí), 22 (chấm công), và frontend cần sửa hoặc làm thêm. Các API đọc đã nối và quy ước thời gian: xem mục "Hướng dẫn cho frontend" trong `README.md`.
 
 **Việc cần làm, theo thứ tự ưu tiên:**
 
 1. **Bắt buộc:** đăng nhập bằng JWT và gửi token ở mọi yêu cầu REST và WebSocket (mục 1). Khi frontend xong phần này, backend tắt `X-User-Id` và `?user_id=`; frontend chưa đổi sẽ nhận 401 ở mọi API.
-2. **Bắt buộc:** WebSocket phòng gửi nhiều loại tin. Chỉ nối vào biểu đồ các tin `telemetry.created` (mục 2).
-3. Nút nhận ca, giao ca (mục 5) và nút điều khiển quạt, máy nén: gọi API mới, khóa nút theo trạng thái và ca làm việc, hiển thị kết quả (mục 6).
-4. Cảnh báo (mục 7): đổi đường gọi cũ `/storage-rooms/{room_id}/alerts` (đang trả 404 hàng loạt) sang `GET /api/alerts`; hiện thông báo tức thời từ WebSocket; nút leo thang, xử lý.
-5. Cập nhật trạng thái thiết bị và danh sách thiết bị theo sự kiện WebSocket, thay cho việc hỏi lại mỗi 5 giây (mục 3, 4).
-6. Màn hình quản lý thiết bị cho chủ doanh nghiệp (mục 8).
-7. Màn hình nhật kí: thao tác, cảnh báo, chấm công (mục 9).
+2. **Bắt buộc:** WebSocket phòng gửi nhiều loại tin. Chỉ nối vào biểu đồ các tin `telemetry.created` (mục 2.1).
+3. Mở **kênh thông báo** `/api/ws/notifications` một lần sau khi đăng nhập: thông báo nổi cảnh báo, số cảnh báo, tin nhắn mới ở mọi trang (mục 2.2).
+4. Nút nhận ca, giao ca (mục 5) và nút điều khiển quạt, máy nén: gọi API mới, khóa nút theo trạng thái và ca làm việc, hiển thị kết quả (mục 6).
+5. Cảnh báo (mục 7): đổi đường gọi cũ `/storage-rooms/{room_id}/alerts` (đang trả 404 hàng loạt) sang `GET /api/alerts`; hiện thông báo tức thời từ WebSocket; nút leo thang, xử lý.
+6. Cập nhật trạng thái thiết bị và danh sách thiết bị theo sự kiện WebSocket, thay cho việc hỏi lại mỗi 5 giây (mục 3, 4).
+7. Màn hình quản lý thiết bị cho chủ doanh nghiệp (mục 8).
+8. Màn hình nhật kí: thao tác, cảnh báo, chấm công (mục 9).
 
 ---
 
@@ -48,7 +49,7 @@ Tài liệu dành cho người làm frontend (repo `fresh-food-storage-frontend`
 ### Gửi token
 
 - **REST:** header `Authorization: Bearer <access_token>` ở **mọi** yêu cầu, trừ `/api/auth/login` và `/api/health`.
-- **WebSocket:** trình duyệt không gắn được header, nên token đi trong tham số: `ws://localhost:8000/api/ws/storage-rooms/{room_id}?token=<access_token>` (dùng `encodeURIComponent`).
+- **WebSocket:** trình duyệt không gắn được header, nên token đi trong tham số (dùng `encodeURIComponent`), ở cả hai kênh: `ws://localhost:8000/api/ws/storage-rooms/{room_id}?token=<access_token>` và `ws://localhost:8000/api/ws/notifications?token=<access_token>`.
 
 Mẫu một hàm gọi API dùng chung:
 
@@ -96,13 +97,23 @@ Dùng `ma_vai_tro` hoặc `ds_quyen` để ẩn/hiện mục menu (xem bản thi
 ```
 VITE_API_BASE_URL=http://localhost:8000/api
 VITE_WS_URL=ws://localhost:8000/api/ws/storage-rooms/{room_id}
+VITE_WS_NOTIFICATIONS_URL=ws://localhost:8000/api/ws/notifications
 ```
 
 Bỏ `VITE_DEV_USER_ID` và phần gắn `X-User-Id` / `?user_id=`. Trong lúc chuyển đổi, backend còn chấp nhận hai cách cũ khi đặt `AUTH_VIA_HEADER=true`; tài khoản mẫu đều có mật khẩu `Kho@12345`.
 
 ---
 
-## 2. Các loại tin WebSocket
+## 2. WebSocket
+
+Có hai kênh, cùng cách xác thực và cùng dạng tin:
+
+| Kênh | Mở khi | Dùng để |
+|---|---|---|
+| Phòng `/api/ws/storage-rooms/{room_id}` | Mở trang của một phòng, đóng khi rời trang | Cập nhật dữ liệu của trang phòng: biểu đồ, trạng thái, nút gạt, danh sách cảnh báo của phòng (mục 2.1) |
+| Thông báo `/api/ws/notifications` | **Một lần** sau khi đăng nhập, giữ suốt phiên, đóng khi đăng xuất | Thông báo nổi (toast), số cảnh báo, tin nhắn mới, ở mọi trang (mục 2.2) |
+
+### 2.1. Kênh phòng
 
 Địa chỉ: `ws://localhost:8000/api/ws/storage-rooms/{room_id}?token=<access_token>` (mục 1). Token sai, hết hạn, tài khoản bị khóa hoặc phòng ngoài phạm vi thì kết nối bị từ chối ngay (trình duyệt báo mã 1006); khi đó gọi `GET /api/users/me` để biết có phải do token. Mọi tin có dạng `{"event": "...", "data": {...}}`. Thời gian là UTC dạng `...+00:00`.
 
@@ -176,6 +187,67 @@ Trên dashboard của một phòng, `device.updated` có `ma_phong_kho_cu` bằn
 Tin `device.command_executed` có thể bỏ qua (rơi vào `default`). Danh sách thiết bị phía backend **tự cập nhật**. Thiết bị mới đăng ký hoặc vừa chuyển vào phòng sẽ có `telemetry.created` ngay, **không cần đóng và mở lại** WebSocket.
 
 **Khi WebSocket mất kết nối:** kết nối lại, rồi gọi lại cả `/readings` **và** `/devices`, vì trong lúc mất kết nối có thể đã lỡ tin trạng thái hoặc thay đổi thiết bị.
+
+Trên kênh phòng, các tin `alert.*` chỉ dùng để cập nhật danh sách cảnh báo của trang phòng (`upsertAlert`, `hideAlert`), **không** hiện thông báo nổi: thông báo nổi lấy từ kênh thông báo, nếu không người đang mở phòng sẽ thấy hai lần.
+
+### 2.2. Kênh thông báo theo người dùng (nhiệm vụ 18)
+
+```
+ws://localhost:8000/api/ws/notifications?token=<access_token>
+```
+
+| `event` | Ai nhận | Frontend nên làm |
+|---|---|---|
+| `alert.created` | Mọi người xem được phòng của cảnh báo (chủ doanh nghiệp, quản lý phòng, nhân viên được phân công) | Thông báo nổi với `noi_dung` và `ten_phong_kho`; tải lại số cảnh báo |
+| `alert.escalated` | Như trên | Quản lý, chủ doanh nghiệp (`ma_vai_tro` 1, 2): thông báo nổi bật "Cảnh báo đã leo thang: ..."; mọi vai trò: tải lại số cảnh báo |
+| `alert.resolved` | Như trên | Tải lại số cảnh báo; có thể hiện "Đã xử lý: ..." nếu `tu_dong` là `false` và người xử lý không phải mình |
+| `message.created` | Người nhận | Tăng số tin chưa đọc, thông báo nổi "Tin nhắn mới từ `ten_nguoi_gui`"; đang mở hộp thư thì tải lại |
+| `message.confirmed` | Người gửi | Đổi trạng thái tin đã gửi thành "Đã xác nhận" |
+
+Dữ liệu cảnh báo cùng dạng mục 7, tin nhắn cùng dạng `GET /api/messages`. Tin nhắn không còn cần hỏi lại định kỳ.
+
+```js
+let notifyWs, retry = 1000;
+export function openNotifications(me) {
+  const token = localStorage.getItem("access_token");
+  notifyWs = new WebSocket(`${import.meta.env.VITE_WS_NOTIFICATIONS_URL}?token=${encodeURIComponent(token)}`);
+  notifyWs.onopen = () => { retry = 1000; refreshAlertBadge(); refreshUnreadMessages(); }; // bù phần lỡ khi mất kết nối
+  notifyWs.onmessage = (e) => {
+    const { event, data } = JSON.parse(e.data);
+    switch (event) {
+      case "alert.created":
+        toast(`${data.ten_phong_kho}: ${data.noi_dung}`);
+        refreshAlertBadge(); // GET /api/alerts?chi_dang_mo=true&limit=1
+        break;
+      case "alert.escalated":
+        if ([1, 2].includes(me.ma_vai_tro)) toast(`Cảnh báo đã leo thang: ${data.noi_dung}`, "warning");
+        refreshAlertBadge();
+        break;
+      case "alert.resolved":
+        refreshAlertBadge();
+        break;
+      case "message.created":
+        toast(`Tin nhắn mới từ ${data.ten_nguoi_gui}`);
+        refreshUnreadMessages();
+        break;
+      case "message.confirmed":
+        markMessageConfirmed(data.ma_tin_nhan);
+        break;
+      default:
+        break;
+    }
+  };
+  notifyWs.onclose = (e) => {
+    if (!localStorage.getItem("access_token")) return; // đã đăng xuất
+    setTimeout(() => openNotifications(me), retry);     // mất mạng, backend khởi động lại: mở lại, giãn dần
+    retry = Math.min(retry * 2, 30000);
+  };
+}
+// Đăng xuất: xóa token rồi notifyWs.close()
+```
+
+- Bị từ chối (1006) thì gọi `GET /api/users/me`: 401 nghĩa là token hết hạn, về màn hình đăng nhập.
+- Kênh không lưu tin chờ: tin phát ra khi người dùng chưa mở ứng dụng hoặc đang mất kết nối sẽ không gửi lại. Vì vậy luôn tải lại số cảnh báo, tin chưa đọc bằng REST khi kênh vừa mở.
 
 ---
 
@@ -363,7 +435,7 @@ GET /api/alerts?ma_phong_kho=1&chi_dang_mo=true
 Trả `{"items": [...], "total": 12, "limit": 50, "offset": 0}`, mới trước. Bỏ trống `ma_phong_kho` là mọi phòng trong phạm vi: dùng cho trang "Cảnh báo" chung và số cảnh báo trên thanh bên.
 
 - **Số cảnh báo đang mở:** `GET /api/alerts?chi_dang_mo=true&limit=1`, đọc `total`. Quản lý, chủ doanh nghiệp: thêm huy hiệu riêng `GET /api/alerts?trang_thai=DA_LEO_THANG&limit=1`.
-- Gọi khi mở trang và sau mỗi tin `alert.*`. Với phòng **không** mở WebSocket, hỏi lại định kỳ (ví dụ 60 giây): chưa có WebSocket theo người dùng, nên quản lý, chủ doanh nghiệp không mở phòng sẽ **không** nhận `alert.escalated` ngay.
+- Gọi khi mở trang, khi kênh thông báo vừa mở, và sau mỗi tin `alert.*` trên kênh thông báo (mục 2.2). Không cần hỏi lại định kỳ.
 
 ### Chi tiết cảnh báo
 
@@ -383,7 +455,7 @@ PATCH /api/alerts/{id}
 
 - Mọi vai trò leo thang, xử lý được cảnh báo trong phạm vi; nhân viên vận hành, quản lý kho phải **đang trong ca**. Hiện nút theo `ds_quyen` có `alert:manage`, khóa nút khi `duoc_dieu_khien === false` với dòng "Nhận ca để xử lý cảnh báo". Xem cảnh báo thì không cần ca.
 - Nút "Leo thang" chỉ hiện ở `CHUA_XU_LY`; nút "Xử lý" ở `CHUA_XU_LY` và `DA_LEO_THANG`; `DA_XU_LY` thì không còn nút. Xử lý mở hộp thoại nhập ghi chú (bắt buộc).
-- Thành công trả cảnh báo sau khi đổi; mọi trình duyệt đang mở phòng nhận `alert.escalated` / `alert.resolved`.
+- Thành công trả cảnh báo sau khi đổi; mọi người xem được phòng nhận `alert.escalated` / `alert.resolved` qua kênh thông báo (và kênh phòng nếu đang mở phòng).
 - Cảnh báo chưa xử lý quá 15 phút (`ALERT_ESCALATE_MINUTES` phía backend) **tự leo thang**: nhận `alert.escalated` với `tu_dong: true`.
 
 | Mã | `detail` | Hiển thị gợi ý |
@@ -396,9 +468,9 @@ PATCH /api/alerts/{id}
 
 ### Thông báo tức thời
 
-- `alert.created`: hiện thông báo nổi (toast) với `noi_dung`, thêm vào danh sách, tăng số cảnh báo.
-- `alert.escalated`: đổi nhãn; với quản lý, chủ doanh nghiệp hiện thông báo nổi bật ("Cảnh báo đã leo thang: ...").
-- `alert.resolved`: bỏ thông báo tương ứng, giảm số cảnh báo, hiện người và ghi chú xử lý nếu đang mở chi tiết.
+- **Thông báo nổi và số cảnh báo:** từ kênh thông báo (mục 2.2), ở mọi trang.
+- **Danh sách cảnh báo của trang phòng:** từ kênh phòng (mục 2.1): `alert.created`, `alert.escalated` thì thêm hoặc thay theo `ma_nhat_ki_canh_bao`; `alert.resolved` thì bỏ khỏi danh sách đang mở, hoặc đổi nhãn "Đã xử lý" kèm người và ghi chú nếu đang mở chi tiết.
+- Trang "Cảnh báo" chung (mọi phòng): dùng tin `alert.*` của kênh thông báo để cập nhật danh sách.
 - Cảnh báo chỉ hiện trong ứng dụng; chưa có email, SMS, push.
 
 ---
@@ -518,3 +590,9 @@ Chạy backend, đăng nhập `chu.an` (mật khẩu `Kho@12345`), mở dashboar
 | 20 | Hai tab cùng bấm xử lý một cảnh báo | Tab sau nhận 409, tự tải lại và thấy "Đã xử lý" |
 | 21 | Màn hình nhật kí, tab Thao tác, lọc "Rule" | Có dòng "Bật quạt khi quá nóng – Bật Quạt A2" |
 | 22 | `ql.cuong` lọc nhật kí thao tác theo `nv.em` | Chỉ lệnh của `nv.em`; ô chọn người không có tài khoản ngoài phạm vi |
+| 23 | `chu.an` ở trang Tổng quan (không mở phòng nào); `nv.em` leo thang một cảnh báo phòng 1 | `chu.an` thấy thông báo nổi "Cảnh báo đã leo thang", số cảnh báo đổi |
+| 24 | `chu.an` đang mở phòng 1 khi có cảnh báo mới ở phòng 1 | Đúng **một** thông báo nổi; danh sách cảnh báo của phòng có cảnh báo mới |
+| 25 | `ql.dung` (phòng 3) mở ứng dụng khi có cảnh báo phòng 1 | Không có thông báo |
+| 26 | `chu.an` gửi tin cho `ql.dung`; `ql.dung` xác nhận | `ql.dung` thấy "Tin nhắn mới từ ..." mà không tải lại trang; tin trong hộp thư đã gửi của `chu.an` đổi "Đã xác nhận" |
+| 27 | Tắt rồi bật lại backend | Kênh thông báo tự mở lại; số cảnh báo, tin chưa đọc đúng |
+| 28 | Đăng xuất | Kênh thông báo đóng, không tự mở lại |

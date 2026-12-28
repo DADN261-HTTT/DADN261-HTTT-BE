@@ -19,12 +19,12 @@ Backend viết bằng **FastAPI** (Python 3.12), đọc và ghi dữ liệu trê
 | 14.3 | Đọc feed `trang-thai` (pin, thời gian hoạt động theo MAC bo mạch); hàm cập nhật trạng thái dùng chung, chỉ cho thiết bị "sống lại" khi tín hiệu đủ mới; `device_monitor` xét cả thiết bị điều khiển | `device_status.py`, `iot_gateway.py`, `telemetry.py`, `device_monitor.py` |
 | 15 | Quản lý người dùng và vai trò: danh sách cấp dưới, tạo tài khoản, sửa, khóa/mở khóa, đặt lại mật khẩu | `users.py` |
 | 17 | Phát hiện mất tín hiệu: dùng lại 17.1 và 14.3 (không thêm bộ quét thứ hai), ngưỡng lấy từ rule trong CSDL, dùng chung cho cảm biến và thiết bị điều khiển (thiết bị điều khiển sống theo `trang-thai` của bo mạch, nhờ MAC bắt buộc); ghi và **thông báo** cảnh báo qua một hàm dùng chung (`alert.created`, `alert.resolved` lên WebSocket) | `alert_service.py`, `device_monitor.py`, `device_status.py` |
-| 18 | Quản lý và xử lý cảnh báo: danh sách (lọc theo trạng thái, phòng, thiết bị, loại, người xử lý, thời gian), chi tiết kèm lệnh liên quan (UC08-A2), leo thang, xử lý (bắt buộc ghi chú, phải đang trong ca), **tự leo thang** sau `ALERT_ESCALATE_MINUTES` phút (UC08-A3); nội dung cảnh báo dựng lại từ mẫu, mọi sự kiện `alert.*` cùng dạng JSON với API | `alerts.py`, `alert_service.py`, `device_monitor.py` |
+| 18 | Quản lý và xử lý cảnh báo: danh sách (lọc theo trạng thái, phòng, thiết bị, loại, người xử lý, thời gian), chi tiết kèm lệnh liên quan (UC08-A2), leo thang, xử lý (bắt buộc ghi chú, phải đang trong ca), **tự leo thang** sau `ALERT_ESCALATE_MINUTES` phút và **thông báo trong ứng dụng** cho mọi người xem được phòng, kể cả quản lý, chủ doanh nghiệp không mở trang phòng, qua WebSocket theo người dùng (UC08-A3); nội dung cảnh báo dựng lại từ mẫu, mọi sự kiện `alert.*` cùng dạng JSON với API | `alerts.py`, `alert_service.py`, `device_monitor.py`, `notifications.py` |
 | 20 | Tra cứu nhật kí: nhật kí thao tác (lọc theo phòng, thiết bị, người thực hiện, tác nhân, loại thao tác, kết quả, thời gian); nhật kí cảnh báo là `GET /api/alerts`; nhật kí chấm công là `GET /api/attendance`. **Bổ sung:** theo dõi đủ ba loại nhật kí đang lưu trong CSDL | `audit_logs.py`, `alerts.py`, `attendance.py` |
 | 17.1 | Tự chuyển thiết bị sang `MAT_KET_NOI` và tạo cảnh báo khi quá ngưỡng không gửi dữ liệu; tự đóng cảnh báo khi thiết bị gửi lại | `device_monitor.py`, `telemetry.py`, migration V5, V6 |
 | 19 | API danh sách phòng, dashboard phòng 24 giờ, danh sách thiết bị, chi tiết thiết bị, lịch sử bản ghi có lọc thời gian | `storage_rooms.py`, `devices.py` |
 | 22 | Chấm công: nhận ca, giao ca (xác thực lại mật khẩu), tối đa một ca mở, lịch sử ca của mình và cấp dưới; ca đang mở mở khóa chức năng điều khiển cho nhân viên vận hành, quản lý kho | `attendance.py`, `auth.py` |
-| 21 | Tin nhắn nội bộ: gửi (có thể đính kèm cảnh báo), hộp thư đến/đã gửi, đánh dấu đã nhận, xác nhận | `messages.py` |
+| 21 | Tin nhắn nội bộ: gửi (có thể đính kèm cảnh báo), hộp thư đến/đã gửi, đánh dấu đã nhận, xác nhận; tin mới và xác nhận được đẩy tức thời qua kênh thông báo (từ nhiệm vụ 18) | `messages.py`, `notifications.py` |
 | – | Tạo tài khoản chủ doanh nghiệp đầu tiên bằng dòng lệnh | `create_owner.py` |
 | – | Frontend (repo `fresh-food-storage-frontend`) đã nối các API phòng, thiết bị và WebSocket | – |
 
@@ -32,7 +32,6 @@ Chưa có:
 
 - Rule engine: đánh giá ngưỡng, cảnh báo loại 1, 2, 5, thiết bị tự phản ứng (nhiệm vụ 11).
 - Lịch tự động (nhiệm vụ 16).
-- WebSocket theo người dùng (để đẩy tin nhắn và cảnh báo, kể cả `alert.escalated`, tới quản lý và chủ doanh nghiệp không mở phòng; phần còn thiếu của UC08-A3).
 - Báo cáo.
 
 Xem thêm mục "Hạn chế hiện tại" và "Việc tiếp theo". Hướng dẫn riêng cho người làm firmware: `Firmware-guideline.md`; cho người làm frontend: `Frontend-guideline.md` (cả hai ở gốc repo).
@@ -66,6 +65,7 @@ backend/
 │   ├── iot_gateway.py     # kết nối Adafruit IO: MQTT tức thời + REST đọc bù, tạo feed, nghe feed theo sự kiện, gửi lệnh, đọc phan-hoi
 │   ├── device_monitor.py  # tác vụ định kỳ 60 giây: phát hiện thiết bị mất kết nối (17, 17.1), tự leo thang cảnh báo (18)
 │   ├── realtime.py        # WebSocket đẩy dữ liệu mới lên dashboard theo từng phòng
+│   ├── notifications.py   # WebSocket theo người dùng: cảnh báo, tin nhắn tới đúng người, ở mọi trang
 │   └── create_owner.py    # dòng lệnh tạo tài khoản chủ doanh nghiệp đầu tiên
 ├── dev_server.py          # chạy backend trên Windows/khi debug (xem mục "Chạy trên Windows")
 ├── requirements.txt       # thư viện khi chạy
@@ -98,7 +98,11 @@ KIỂM TRA MẤT KẾT NỐI, TỰ LEO THANG (mỗi 60 giây)
                  └─► alert_service: CHUA_XU_LY quá ALERT_ESCALATE_MINUTES ─► DA_LEO_THANG ─► event_bus ("alert.escalated")
 
 XỬ LÝ CẢNH BÁO (người dùng)
-  Trình duyệt ─REST─► alerts (phạm vi, quyền, ca làm việc) ─► NhatKiCanhBao ─► event_bus ("alert.escalated", "alert.resolved") ─► realtime
+  Trình duyệt ─REST─► alerts (phạm vi, quyền, ca làm việc) ─► NhatKiCanhBao ─► event_bus ("alert.escalated", "alert.resolved")
+
+THÔNG BÁO (mọi sự kiện alert.*, message.*)
+  event_bus ─► realtime ─WebSocket phòng─► trình duyệt đang mở trang phòng
+           └─► notifications (tính người nhận từ CSDL) ─WebSocket theo người dùng─► mọi trình duyệt của người đó
 
 ĐỌC (khi người dùng mở màn hình)
   Trình duyệt ─REST (Bearer token)─► storage_rooms / devices / device_management / users / warehouses / messages / alerts / audit_logs / attendance ─► MySQL
@@ -247,7 +251,7 @@ Ngưỡng thời gian mất kết nối không nằm trong `.env`, mà lấy t�
 - **`warehouses.py`**: endpoint nhà kho (mục "Nhà kho"). Phạm vi nhà kho suy ra từ phòng: chủ doanh nghiệp thấy kho mình sở hữu, quản lý và nhân viên thấy kho có phòng mình phụ trách hoặc được phân công.
 - **`messages.py`**:
   - `get_contact_ids()`: người cùng tổ chức với người gọi (mục "Tin nhắn nội bộ").
-  - `_publish_message_event()`: phát `message.created` và `message.confirmed` lên EventBus.
+  - `_publish_message_event()`: phát `message.created` và `message.confirmed` lên EventBus; `notifications.py` đẩy tới người nhận, người gửi.
   - Endpoint tin nhắn.
 - **`event_bus.py`**: `subscribe(ten_su_kien, ham)` và `publish(ten_su_kien, du_lieu)`. Lỗi của một bộ nhận không làm hỏng luồng thu nhận.
 - **`telemetry.py`**:
@@ -266,10 +270,14 @@ Ngưỡng thời gian mất kết nối không nằm trong `.env`, mà lấy t�
   - `_on_feedback()`: xử lý tin `phan-hoi` `feed|giá trị|kết quả`, trả kết quả cho lệnh đang chờ và cập nhật giá trị điều khiển.
 - **`device_monitor.py`**: tác vụ định kỳ dùng APScheduler (mục "Trạng thái thiết bị và cảnh báo mất kết nối"), hai việc cùng chu kỳ 60 giây: `check_disconnected_devices()` và `check_overdue_alerts()` (tự leo thang, nhiệm vụ 18). `device_monitor.start()` và `stop()` là hàm thường, gọi không có `await`. `get_timeout_seconds()` đọc ngưỡng mất kết nối (chưa thiết lập thì dùng `DEFAULT_TIMEOUT_SECONDS = 300`), dùng chung với `device_status`. Tạo cảnh báo qua `alert_service`.
 - **`realtime.py`**: WebSocket theo từng phòng (mục "Dữ liệu thời gian thực"), xác thực bằng `?token=`. Danh sách thiết bị lưu theo phòng (`_room_devices`), cập nhật theo sự kiện `device.*`. Các sự kiện có `ma_phong_kho` (`device.status_changed`, `device.state_changed`, `device.command_executed`, `alert.*`) gửi tới phòng đó.
+- **`notifications.py`**: WebSocket theo người dùng (mục "Kênh thông báo theo người dùng").
+  - `NotificationManager`: giữ kết nối theo `ma_nguoi_dung` (một người nhiều tab), `send_to_users()` bỏ kết nối đã đóng.
+  - `on_alert()`: tính người nhận bằng `ROOM_AUDIENCE_SQL` (chủ doanh nghiệp của nhà kho, quản lý phòng, nhân viên được phân công, bỏ tài khoản bị khóa), chỉ truy vấn khi có người đang kết nối.
+  - `on_message()`: `message.created` tới `ma_nguoi_nhan`, `message.confirmed` tới `ma_nguoi_gui`.
 - **`create_owner.py`**: dòng lệnh tạo tài khoản chủ doanh nghiệp (mục "Tạo tài khoản chủ doanh nghiệp đầu tiên").
 - **`main.py`**:
   - Tạo `app`, bật CORS.
-  - Gắn router của `auth`, `storage_rooms`, `devices`, `device_management`, `device_control`, `attendance`, `alerts`, `audit_logs`, `users`, `warehouses`, `messages`, `realtime`. Router `auth` phải gắn **trước** `users`, nếu không `GET /api/users/me` bị `GET /api/users/{target_id}` bắt trước và trả 422.
+  - Gắn router của `auth`, `storage_rooms`, `devices`, `device_management`, `device_control`, `attendance`, `alerts`, `audit_logs`, `users`, `warehouses`, `messages`, `realtime`, `notifications`. Router `auth` phải gắn **trước** `users`, nếu không `GET /api/users/me` bị `GET /api/users/{target_id}` bắt trước và trả 422.
   - Gọi `iot_gateway` và `device_monitor` `start()`/`stop()` trong `lifespan`.
   - Khai báo `/api/health`.
 
@@ -324,6 +332,7 @@ Mọi endpoint REST (trừ `/api/health` và `/api/auth/login`) cần header **`
 | `PATCH /api/messages/{message_id}/receive` | Người nhận đánh dấu đã nhận |
 | `PATCH /api/messages/{message_id}/confirm` | Người nhận xác nhận đã đọc/xử lý |
 | `WS /api/ws/storage-rooms/{room_id}?token=` | Nhận dữ liệu mới, thay đổi trạng thái và thay đổi danh sách thiết bị của phòng (mục "Dữ liệu thời gian thực") |
+| `WS /api/ws/notifications?token=` | Kênh thông báo của người đăng nhập: cảnh báo của mọi phòng trong phạm vi, tin nhắn (mục "Kênh thông báo theo người dùng") |
 
 ### Đăng nhập và xác thực
 
@@ -685,7 +694,7 @@ Mỗi cảnh báo có dạng (cùng dạng ở REST và mọi sự kiện `alert
 | Leo thang cảnh báo đã leo thang | 409 `Alert is already escalated` |
 | Xử lý thiếu ghi chú (hoặc chỉ có khoảng trắng), trạng thái khác hai giá trị trên, trường lạ | 422 |
 
-**Tự leo thang (UC08-A3):** mỗi 60 giây, `device_monitor` chuyển mọi cảnh báo `CHUA_XU_LY` có `thoi_gian_phat` cũ hơn `ALERT_ESCALATE_MINUTES` phút (mặc định 15) sang `DA_LEO_THANG`, rồi phát `alert.escalated` với `tu_dong: true`. Không đổi ghi chú, không ghi người. Thông báo hiện chỉ đi qua WebSocket của phòng (mục "Hạn chế hiện tại").
+**Tự leo thang (UC08-A3):** mỗi 60 giây, `device_monitor` chuyển mọi cảnh báo `CHUA_XU_LY` có `thoi_gian_phat` cũ hơn `ALERT_ESCALATE_MINUTES` phút (mặc định 15) sang `DA_LEO_THANG`, rồi phát `alert.escalated` với `tu_dong: true`. Không đổi ghi chú, không ghi người. Quản lý, chủ doanh nghiệp nhận ngay qua kênh thông báo, dù đang ở trang nào (mục "Kênh thông báo theo người dùng").
 
 ## Nhật kí (nhiệm vụ 20)
 
@@ -778,16 +787,16 @@ FROM NhatKiCanhBao WHERE ma_canh_bao = 3 ORDER BY thoi_gian_phat DESC LIMIT 5;
 |---|---|---|---|
 | `telemetry.created` | `telemetry.py` | `ma_thiet_bi`, `feed_key`, `gia_tri_thong_so`, `thoi_gian_ghi` | Có, qua WebSocket phòng |
 | `device.status_changed` | `device_monitor.py`, `device_status.py` | `ma_thiet_bi`, `ma_phong_kho`, `ten_thiet_bi`, `trang_thai_hoat_dong`, `thoi_gian_cap_nhat` | Có, qua WebSocket phòng của thiết bị |
-| `message.created` | `messages.py` | Tin nhắn (dạng như REST) | Chưa (cần WebSocket theo người dùng, báo cho người nhận) |
-| `message.confirmed` | `messages.py` | Tin nhắn (dạng như REST) | Chưa (cần WebSocket theo người dùng, báo cho người gửi) |
+| `message.created` | `messages.py` | Tin nhắn (dạng như REST) | Có, qua kênh thông báo của người nhận |
+| `message.confirmed` | `messages.py` | Tin nhắn (dạng như REST) | Có, qua kênh thông báo của người gửi |
 | `device.created`, `device.updated`, `device.deactivated`, `device.activated` | `device_management.py` | `ma_thiet_bi`, `feed_key`, `ma_phong_kho`, `la_cam_bien`, `trang_thai_hoat_dong` (`device.updated` thêm `ma_phong_kho_cu`) | Có, qua WebSocket của phòng (cả phòng cũ khi chuyển phòng); `iot_gateway` cũng nghe |
 | `device.command_executed` | `command_service.py` | `ma_thiet_bi`, `ma_phong_kho`, `gia_tri`, `ket_qua`, `ma_nguoi_dung`, `ma_lich_trinh`, `ma_rule` (đúng một khác `null`) | Có, qua WebSocket phòng |
 | `device.state_changed` | `device_status.py` | `ma_thiet_bi`, `ma_phong_kho`, `gia_tri_dieu_khien`, `thoi_gian_cap_nhat` | Có, qua WebSocket phòng |
-| `alert.created` | `alert_service.py` (gọi từ `device_monitor`, `command_service`; sau này rule engine) | Cảnh báo (dạng như `GET /api/alerts`, mục "Cảnh báo") | Có, qua WebSocket phòng |
-| `alert.resolved` | `alert_service.py` (gọi từ `device_status`; `alerts.py` khi xử lý tay) | Cảnh báo, thêm `tu_dong` (`true`: hệ thống tự đóng) | Có, qua WebSocket phòng |
-| `alert.escalated` | `alert_service.py` (gọi từ `device_monitor` khi tự leo thang; `alerts.py` khi leo thang tay) | Cảnh báo, thêm `tu_dong` | Có, qua WebSocket phòng |
+| `alert.created` | `alert_service.py` (gọi từ `device_monitor`, `command_service`; sau này rule engine) | Cảnh báo (dạng như `GET /api/alerts`, mục "Cảnh báo") | Có, qua WebSocket phòng và kênh thông báo |
+| `alert.resolved` | `alert_service.py` (gọi từ `device_status`; `alerts.py` khi xử lý tay) | Cảnh báo, thêm `tu_dong` (`true`: hệ thống tự đóng) | Có, qua WebSocket phòng và kênh thông báo |
+| `alert.escalated` | `alert_service.py` (gọi từ `device_monitor` khi tự leo thang; `alerts.py` khi leo thang tay) | Cảnh báo, thêm `tu_dong` | Có, qua WebSocket phòng và kênh thông báo |
 
-`message.created` và `message.confirmed` đã được phát sẵn, chờ WebSocket theo người dùng. `alert.*` hiện chỉ tới người đang mở phòng; khi có WebSocket theo người dùng, nên gửi thêm tới quản lý và chủ doanh nghiệp của phòng.
+`attendance.checked_in`, `attendance.checked_out` vẫn chỉ có trên EventBus, chưa đến trình duyệt.
 
 ## Hướng dẫn cho frontend
 
@@ -798,6 +807,7 @@ Repo `fresh-food-storage-frontend` đã nối các API phòng, thiết bị và 
 ```
 VITE_API_BASE_URL=http://localhost:8000/api
 VITE_WS_URL=ws://localhost:8000/api/ws/storage-rooms/{room_id}
+VITE_WS_NOTIFICATIONS_URL=ws://localhost:8000/api/ws/notifications
 ```
 
 - `VITE_API_BASE_URL` phải có `/api` ở cuối; thiếu thì mọi lệnh gọi trả 404.
@@ -820,7 +830,8 @@ Luồng màn hình và endpoint tương ứng:
 | Quản lý nhân sự (chưa có màn hình) | `GET /api/roles`, `GET/POST /api/users`, `PUT/DELETE /api/users/{id}`, `PATCH /api/users/{id}/unlock` |
 | Quản lý nhà kho, phòng kho (chưa có màn hình) | `GET/POST /api/warehouses`, `GET/PUT/DELETE /api/warehouses/{id}`, `POST /api/storage-rooms`, `GET/PUT/DELETE /api/storage-rooms/{id}` |
 | Quản lý thiết bị (chưa có màn hình) | `GET /api/device-types` (chọn loại), `POST /api/devices`, `PUT /api/devices/{id}`, `DELETE /api/devices/{id}`, `PATCH /api/devices/{id}/activate`; danh sách có cả thiết bị đã ngừng: `GET /api/storage-rooms/{room_id}/devices?include_inactive=true` |
-| Tin nhắn (chưa có màn hình) | `GET /api/messages/contacts` (chọn người nhận), `POST /api/messages`, `GET /api/messages?box=...` (hỏi lại định kỳ cho tới khi có WebSocket theo người dùng), `PATCH .../receive` khi mở tin, `PATCH .../confirm` |
+| Tin nhắn (chưa có màn hình) | `GET /api/messages/contacts` (chọn người nhận), `POST /api/messages`, `GET /api/messages?box=...` (tải lại khi nhận `message.created`, `message.confirmed` trên kênh thông báo), `PATCH .../receive` khi mở tin, `PATCH .../confirm` |
+| Mọi trang sau khi đăng nhập | `WS /api/ws/notifications?token=` mở một lần: thông báo nổi (toast) cảnh báo, số cảnh báo, tin nhắn mới |
 
 Lưu ý khi làm dashboard phòng:
 
@@ -898,6 +909,27 @@ Cách dùng ở dashboard phòng ("ảnh chụp + dòng cập nhật"):
 2. Mở WebSocket; mỗi tin `telemetry.created` được nối vào cuối `ban_ghi` của `ma_thiet_bi` tương ứng.
 3. Khi mất kết nối: kết nối lại, rồi gọi lại bước 1 để lấp khoảng dữ liệu bị lỡ.
 
+### Kênh thông báo theo người dùng (nhiệm vụ 18, UC08-A3)
+
+```
+ws://<host>/api/ws/notifications?token=<access_token>
+```
+
+WebSocket phòng chỉ tới người đang mở trang của phòng. Kênh này gắn với **người dùng**: frontend mở một lần sau khi đăng nhập và giữ suốt phiên, nên quản lý, chủ doanh nghiệp nhận cảnh báo dù đang ở trang nào.
+
+| Sự kiện | Người nhận |
+|---|---|
+| `alert.created`, `alert.escalated`, `alert.resolved` | Mọi người đang xem được phòng của cảnh báo: chủ doanh nghiệp sở hữu nhà kho, quản lý phòng, nhân viên được phân công (cùng quy tắc với `get_room_ids()`) |
+| `message.created` | Người nhận tin |
+| `message.confirmed` | Người gửi tin |
+
+- Xác thực, mã từ chối giống WebSocket phòng (thiếu token, token sai, tài khoản bị khóa: đóng trước khi bắt tay, trình duyệt báo 1006). Không có tham số phòng.
+- Tin cùng dạng `{"event": ..., "data": {...}}`, dữ liệu giống hệt tin trên WebSocket phòng.
+- Người nhận cảnh báo được tính lại từ CSDL ở **mỗi** sự kiện: đổi phân công, đổi người quản lý phòng hay khóa tài khoản có hiệu lực ngay với tin tiếp theo.
+- Một người mở nhiều tab: tab nào cũng nhận.
+- Người đang mở trang phòng nhận một cảnh báo qua **cả hai** kênh. Frontend chỉ hiện thông báo nổi từ kênh này; WebSocket phòng dùng để cập nhật dữ liệu của trang phòng (`Frontend-guideline.md`, mục 2).
+- Chỉ trong ứng dụng; SMS, email, push là hướng phát triển.
+
 ### Kịch bản kiểm thử (đã chạy tay, đều đạt)
 
 Mở `http://127.0.0.1:8000/docs`, F12 → Console, dán hàm trợ giúp:
@@ -923,10 +955,6 @@ function thongBao(token, ten) {
   ws.onclose = (e) => console.log(`[${ten}] ĐÓNG, code = ${e.code}`);
   return ws;
 }
-an = thongBao(await dangNhap("chu.an"), "chu.an");
-cuong = thongBao(await dangNhap("ql.cuong"), "ql.cuong");
-dung = thongBao(await dangNhap("ql.dung"), "ql.dung");
-binh = thongBao(await dangNhap("chu.binh"), "chu.binh");
 ```
 
 | Ca | Lệnh | Gửi lên | Mong đợi |
@@ -968,6 +996,23 @@ Kịch bản nhiệm vụ 18, 20 (nạp lại dữ liệu mẫu trước):
 | 17 | `nv.em`: `PATCH /api/alerts/5` `{"trang_thai_xu_ly":"DA_LEO_THANG"}` hai lần | 200 rồi 409; P1 nhận `alert.escalated` (`tu_dong: false`) |
 | 18 | `ql.cuong`: xử lý cảnh báo 5 không ghi chú; có ghi chú | 422; 200, `ma_nguoi_xu_ly` 3, P1 nhận `alert.resolved` |
 | 19 | Đặt `ALERT_ESCALATE_MINUTES=1`, khởi động lại backend, chờ 1–2 phút | Cảnh báo `CHUA_XU_LY` thành `DA_LEO_THANG`, có `alert.escalated` (`tu_dong: true`) |
+
+Kịch bản kênh thông báo, sau khi mở:
+
+```js
+an = thongBao(await dangNhap("chu.an"), "chu.an");
+cuong = thongBao(await dangNhap("ql.cuong"), "ql.cuong");
+dung = thongBao(await dangNhap("ql.dung"), "ql.dung");
+binh = thongBao(await dangNhap("chu.binh"), "chu.binh");
+```
+
+| # | Làm | Mong đợi |
+|---|---|---|
+| 20 | `thongBao("abc", "x")`, `thongBao(await dangNhap("nv.khoa"), "khoa")` | Cả hai bị từ chối (1006) |
+| 21 | `nv.em` (đang trong ca) leo thang cảnh báo 5 (phòng 1) | `chu.an`, `ql.cuong` nhận `alert.escalated`; `ql.dung`, `chu.binh` **không** nhận |
+| 22 | Ca 19 (tự leo thang) | `chu.an` nhận mọi cảnh báo phòng 1–3 (`tu_dong: true`); `ql.dung` chỉ nhận cảnh báo phòng 3 |
+| 23 | `chu.an` gửi tin cho `ql.dung` (`POST /api/messages`, `ma_nguoi_nhan: 4`); `ql.dung` xác nhận | `ql.dung` nhận `message.created`; `chu.an` nhận `message.confirmed` |
+| 24 | Mở thêm `cuong2 = thongBao(...)` cùng tài khoản `ql.cuong`, lặp ca 21 với cảnh báo khác | Cả hai tab nhận |
 
 Để thử nhanh ca 6, 7, 8, tạm hạ ngưỡng: `UPDATE RuleEngine SET gioi_han_tren = 60 WHERE ma_xu_ly = 'CANH_BAO_MAT_KET_NOI';`, thử xong trả về `300`.
 
@@ -1051,17 +1096,17 @@ Thiết bị thật đang dùng feed `a1-nhiet-do` (thiết bị 1), `a1-do-am` 
 - **Điểm gửi lùi giờ trước điểm mới nhất đã lưu không vào CSDL** (mục "Thu nhận dữ liệu").
 - **Một lỗi CSDL khi lưu một điểm làm ngắt và kết nối lại toàn bộ phần thu nhận** (thiết kế từ nhiệm vụ 8), ví dụ khi chưa migrate V5, V6.
 - **Ngừng sử dụng thiết bị không xóa feed trên Adafruit IO**; feed vẫn tính vào hạn mức 10 feed.
-- **`message.created`, `message.confirmed` chưa đến trình duyệt**, vì chưa có WebSocket theo người dùng; frontend phải hỏi lại định kỳ.
 - **Thông báo lỗi của API phòng kho** (`storage_rooms.py`, phần tạo, sửa, xóa) còn tiếng Việt, chưa theo quy ước tiếng Anh.
 - **Tài khoản mới chưa gán phòng** không hiện với chủ doanh nghiệp và không nhắn tin được cho tới khi được gán phòng.
 - **Token trong địa chỉ WebSocket** (`?token=`) xuất hiện trong log truy cập của uvicorn.
-- **Kết nối WebSocket đang mở không bị đóng** khi token hết hạn hoặc tài khoản vừa bị khóa, cho tới khi kết nối lại.
+- **Kết nối WebSocket đang mở không bị đóng** khi token hết hạn hoặc tài khoản vừa bị khóa, cho tới khi kết nối lại. Riêng cảnh báo trên kênh thông báo thì không còn gửi tới tài khoản vừa bị khóa (người nhận tính lại ở mỗi sự kiện).
 - **Chưa có refresh token, chưa giới hạn số lần đăng nhập sai** (điểm cần quyết định 8).
 - **Xác nhận lệnh là lời bo mạch tự báo**: backend không đo được quạt có quay thật. Hết thời gian chờ không có nghĩa là thiết bị chưa đổi (bo mạch có thể đã làm nhưng phản hồi trễ).
 - **Lệnh đang chờ nằm trong bộ nhớ**: khởi động lại backend giữa lúc chờ làm yêu cầu đó lỗi; phản hồi đến sau chỉ cập nhật giá trị hiện tại.
 - **Mỗi thiết bị chỉ một lệnh chờ**; chỉ nhận giá trị 0/1 (quạt MOSFET 0–100 để sau).
 - **Hai phản hồi khác giá trị trong cùng một giây** của một thiết bị chỉ giữ giá trị sau (`UNIQUE(ma_thiet_bi, thoi_gian_ghi)` của V4); giá trị hiện tại vẫn đúng, lịch sử thiếu một lần đổi.
-- **Thông báo cảnh báo chỉ tới người đang mở WebSocket của phòng**, kể cả `alert.escalated`: quản lý, chủ doanh nghiệp không mở phòng đó không nhận ngay (UC08-A3 mới đủ phần trạng thái). Cảnh báo chỉ hiện trong ứng dụng; SMS, email, push là hướng phát triển.
+- **Thông báo chỉ tới người đang mở ứng dụng** (kênh thông báo không lưu tin chờ): người đăng nhập sau đó xem cảnh báo, tin nhắn bằng REST. Cảnh báo chỉ hiện trong ứng dụng; SMS, email, push là hướng phát triển.
+- **Kênh thông báo gửi mọi `alert.*` cho cả nhân viên được phân công**, không riêng quản lý, chủ doanh nghiệp; frontend tự chọn cách hiện theo vai trò (ví dụ `alert.escalated` nổi bật với quản lý).
 - **Nội dung cảnh báo dựng lại khi đọc**: cảnh báo mất kết nối đã đóng (thiết bị đã gửi lại) hiện "không gửi dữ liệu từ chưa rõ", vì thời gian hoạt động lần cuối đã đổi.
 - **Nhật kí thao tác, cảnh báo đi theo phòng hiện tại của thiết bị**: chuyển thiết bị sang phòng khác thì lịch sử hiện ở phòng mới.
 - **Lệnh liên quan của cảnh báo theo rule** dựa vào quy ước với rule engine (nhiệm vụ 11): lệnh ghi `ma_rule`, rule gắn với cảm biến qua `ThietLapRule`, lệnh gửi trong vòng 1 phút trước lúc phát cảnh báo hoặc sau đó.
@@ -1071,8 +1116,7 @@ Thiết bị thật đang dùng feed `a1-nhiet-do` (thiết bị 1), `a1-do-am` 
 
 - Nhiệm vụ 11: rule engine (đánh giá ngưỡng, cảnh báo loại 1, 2, 5 qua `alert_service.create_alert(rule_id=, value=)`, thiết bị phản ứng qua `command_service` với `rule_id`), API cấu hình rule; bật LED, còi qua feed `canh-bao`. Ghi cảnh báo rồi mới gửi lệnh, để chi tiết cảnh báo có `lenh_lien_quan`.
 - Nhiệm vụ 16: lịch tự động qua `command_service` với `schedule_id` (chỉ gửi lúc bắt đầu, kết thúc; múi giờ Việt Nam).
-- WebSocket theo người dùng cho `message.*` và `alert.*` (gửi `alert.created`, `alert.escalated` tới quản lý và chủ doanh nghiệp của phòng): phần còn lại của UC08-A3.
-- Frontend: đăng nhập, điều khiển, cảnh báo (danh sách, leo thang, xử lý), màn hình nhật kí (`Frontend-guideline.md`).
+- Frontend: đăng nhập, điều khiển, cảnh báo (danh sách, leo thang, xử lý), kênh thông báo, màn hình nhật kí (`Frontend-guideline.md`).
 - Firmware: phản hồi lệnh trên `phan-hoi` (`Firmware-guideline.md`, mục 5).
 - Nhiệm vụ 7.1: tái cấu trúc `iot_gateway.py` thành `app/iot/` theo mẫu Adapter (`IoTAdapter`, `AdafruitAdapter`, `FakeAdapter`, chọn qua `IOT_PROVIDER`).
 - Nhiệm vụ 23.1: API tổng kết dữ liệu theo khoảng (series) cho báo cáo của chủ doanh nghiệp và quản lý kho.
@@ -1096,6 +1140,7 @@ Thiết bị thật đang dùng feed `a1-nhiet-do` (thiết bị 1), `a1-do-am` 
 | Gửi lệnh trả 409 `Device is MAT_KET_NOI` | Bo mạch không gửi `trang-thai` hoặc sai MAC | Như dòng "Quạt, máy nén hiện `MAT_KET_NOI`" |
 | Nhân viên vận hành, quản lý kho gửi lệnh trả 403 `Check in before ...` (hoặc xử lý cảnh báo trả `Check in before handling alerts`) | Chưa có ca đang mở | `POST /api/attendance/check-in` |
 | Xử lý cảnh báo trả 422 | Thiếu `ghi_chu_xu_ly`, hoặc gửi trạng thái `CHUA_XU_LY` | Gửi ghi chú; chỉ dùng `DA_LEO_THANG` hoặc `DA_XU_LY` |
+| Quản lý, chủ doanh nghiệp không nhận thông báo cảnh báo | Frontend chưa mở `/api/ws/notifications`, hoặc người đó không xem được phòng của cảnh báo | Kiểm tra tab Network → WS; kiểm tra `ds_ma_phong_kho` ở `/users/me` |
 | Cảnh báo không tự leo thang | `ALERT_ESCALATE_MINUTES=0`, hoặc chưa đủ số phút | Kiểm tra `backend/.env`; khởi động lại backend sau khi đổi |
 | Giao ca trả 500, log có `3819` `NhatKiChamCong_chk_ThoiGianGiaoCa_ThoiGianNhanCa` | Giờ nhận ca trong CSDL ở tương lai so với giờ UTC: MySQL không chạy UTC mà `du_lieu_mau.sql` dùng `NOW()` | Chạy MySQL bằng Docker Compose (mặc định UTC), hoặc đổi `SET @t0 = NOW();` thành `UTC_TIMESTAMP()` trong file dữ liệu mẫu rồi nạp lại |
 | `NotImplementedError` (`add_reader`) ở phần Adafruit | Windows, chạy uvicorn không có `--reload` | Thêm `--reload` hoặc dùng `python dev_server.py` |
