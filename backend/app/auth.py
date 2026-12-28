@@ -111,6 +111,20 @@ async def get_current_user(
     return await load_user(session, resolve_user_id(token, dev_user_id))
 
 
+async def has_open_shift(session: AsyncSession, user_id: int) -> bool:
+    """Kiểm tra người dùng đã chấm công và đang trong ca"""
+    result = await session.execute(
+        text("SELECT 1 FROM NhatKiChamCong WHERE ma_nguoi_dung = :id AND thoi_gian_giao_ca IS NULL LIMIT 1"),
+        {"id": user_id},
+    )
+    return result.first() is not None
+
+
+async def can_control_devices(session: AsyncSession, user: dict) -> bool:
+    """Người dùng chỉ điều khiển được khi đang trong ca"""
+    return  user["role"] == OWNER or await has_open_shift(session, user["user_id"])
+
+
 async def get_room_ids(session: AsyncSession, user: dict) -> list[int]:
     """Các phòng kho người dùng được xem, tùy theo vai trò."""
     if user["role"] == OWNER:
@@ -142,4 +156,5 @@ async def get_me(
         "ma_vai_tro": user["role"],
         "ds_quyen": user["permissions"],
         "ds_ma_phong_kho": await get_room_ids(session, user),
+        "duoc_dieu_khien": await can_control_devices(session, user),
     }

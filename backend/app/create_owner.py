@@ -10,8 +10,8 @@ import getpass
 from sqlalchemy import text
 
 from app.auth import OWNER
+from app.auth_security import hash_password
 from app.database import SessionLocal
-from app.users import hash_password
 
 
 async def main() -> None:
