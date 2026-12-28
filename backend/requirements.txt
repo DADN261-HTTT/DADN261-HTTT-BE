@@ -10,3 +10,4 @@ aiomqtt
 APScheduler>=3.11,<4
 bcrypt>=5.1
 httpx>=0.29
+PyJWT>=2.8

@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import get_current_user, get_room_ids
 from app.database import get_session
+from app.device_status import control_number
 from app.storage_rooms import to_json_row
 
 router = APIRouter(prefix="/api", tags=["Devices"])
@@ -26,7 +27,7 @@ async def get_device(session: AsyncSession, user: dict, device_id: int) -> dict:
         SELECT tb.ma_thiet_bi, tb.ten_thiet_bi, tb.dia_chi_mac, tb.feed_key, tb.vi_tri_trong_phong,
                tb.trang_thai_hoat_dong, tb.dung_luong_pin, tb.thoi_gian_hoat_dong_lan_cuoi,
                pk.ma_phong_kho, pk.ten_phong_kho,
-               pl.ten_phan_loai, pl.don_vi_do, pl.don_vi_do
+               pl.ten_phan_loai, pl.don_vi_do
         FROM ThietBiIot tb
         JOIN PhongKho pk ON pk.ma_phong_kho = tb.ma_phong_kho
         JOIN PhanLoaiThietBi pl ON pl.ma_phan_loai_thiet_bi = tb.ma_phan_loai
@@ -53,7 +54,12 @@ async def list_room_devices(
     sql = """
         SELECT tb.ma_thiet_bi, tb.ten_thiet_bi,
                pl.ten_phan_loai, pl.don_vi_do,
-               tb.trang_thai_hoat_dong
+               tb.trang_thai_hoat_dong,
+               CASE WHEN pl.don_vi_do IS NULL THEN (
+                   SELECT bg.gia_tri_thong_so FROM BangGhiDuLieu bg
+                   WHERE bg.ma_thiet_bi = tb.ma_thiet_bi
+                   ORDER BY bg.thoi_gian_ghi DESC LIMIT 1
+               ) END AS gia_tri_dieu_khien
         FROM ThietBiIot tb
         JOIN PhanLoaiThietBi pl ON pl.ma_phan_loai_thiet_bi = tb.ma_phan_loai
         WHERE tb.ma_phong_kho = :room_id
@@ -64,6 +70,8 @@ async def list_room_devices(
 
     rows = (await session.execute(text(sql), {"room_id": room_id})).mappings().all()
     devices = [to_json_row(row) for row in rows]
+    for item in devices:
+        item["gia_tri_dieu_khien"] = control_number(item["gia_tri_dieu_khien"])
     return devices
 
 
@@ -73,7 +81,8 @@ async def get_device_detail(
     user: dict = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """Chi tiết thiết bị: thông tin đầy đủ, các rule đang gán, bản ghi mới nhất (nếu là cảm biến)."""
+    """Chi tiết thiết bị: thông tin đầy đủ, các rule đang gán, bản ghi mới nhất,
+    và giá trị điều khiển hiện tại (thiết bị điều khiển)."""
     device = await get_device(session, user, device_id)
 
     rule_sql = text("""
@@ -86,16 +95,17 @@ async def get_device_detail(
     rules = (await session.execute(rule_sql, {"device_id": device_id})).mappings().all()
     device["thiet_lap_rule"] = [dict(rule) for rule in rules]
 
-    device["ban_ghi_moi_nhat"] = None
-    if device["don_vi_do"] is not None:
-        latest_sql = text("""
-            SELECT thoi_gian_ghi, gia_tri_thong_so FROM BangGhiDuLieu
-            WHERE ma_thiet_bi = :device_id
-            ORDER BY thoi_gian_ghi DESC LIMIT 1
-        """)
-        latest = (await session.execute(latest_sql, {"device_id": device_id})).mappings().first()
-        if latest is not None:
-            device["ban_ghi_moi_nhat"] = to_json_row(latest)
+    # Cảm biến: số đo mới nhất. Thiết bị điều khiển: giá trị bo mạch xác nhận gần nhất (nhiệm vụ 10).
+    latest_sql = text("""
+        SELECT thoi_gian_ghi, gia_tri_thong_so FROM BangGhiDuLieu
+        WHERE ma_thiet_bi = :device_id
+        ORDER BY thoi_gian_ghi DESC LIMIT 1
+    """)
+    latest = (await session.execute(latest_sql, {"device_id": device_id})).mappings().first()
+    device["ban_ghi_moi_nhat"] = to_json_row(latest) if latest else None
+    device["gia_tri_dieu_khien"] = (
+        control_number(latest["gia_tri_thong_so"]) if latest and device["don_vi_do"] is None else None
+    )
     return device
 
 
@@ -108,11 +118,10 @@ async def list_device_readings(
     user: dict = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """Bản ghi thô của một cảm biến, mới nhất trước.
+    """Bản ghi thô, mới nhất trước: số đo của cảm biến, hoặc lịch sử giá trị điều khiển (1/0)
+    đã được bo mạch xác nhận của thiết bị điều khiển.
     Tải thêm: gửi end = thoi_gian_ghi của bản ghi cũ nhất vừa nhận."""
     device = await get_device(session, user, device_id)
-    if device["don_vi_do"] is None:
-        raise HTTPException(400, "This device has no readings")
 
     start_db = to_db_time(start) if start else None
     end_db = to_db_time(end) if end else None
@@ -130,8 +139,8 @@ async def list_device_readings(
     sql += " ORDER BY thoi_gian_ghi DESC LIMIT :limit"
 
     rows = (await session.execute(text(sql), params)).mappings().all()
-    return {
-        "ma_thiet_bi": device_id,
-        "don_vi_do": device["don_vi_do"],
-        "ban_ghi": [to_json_row(row) for row in rows],
-    }
+    records = [to_json_row(row) for row in rows]
+    if device["don_vi_do"] is None:
+        for record in records:
+            record["gia_tri_thong_so"] = control_number(record["gia_tri_thong_so"])
+    return {"ma_thiet_bi": device_id, "don_vi_do": device["don_vi_do"], "ban_ghi": records}

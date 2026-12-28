@@ -4,6 +4,7 @@ import asyncio
 import json
 import re
 import ssl
+from datetime import UTC, datetime
 from typing import Any
 
 import aiomqtt
@@ -11,7 +12,7 @@ import httpx
 
 from app.configuration import config
 from app.database import SessionLocal
-from app.device_status import save_board_status
+from app.device_status import save_board_status, save_control_value
 from app.event_bus import event_bus
 from app.telemetry import get_latest_recorded_at, get_sensor_feeds, parse_utc_timestamp, save_telemetry_point
 
@@ -28,6 +29,14 @@ class FeedLimitError(FeedError):
     """Tài khoản Adafruit IO đã dùng hết số feed cho phép (gói Free: 10)."""
 
 
+class GatewayUnavailable(Exception):
+    """Backend chưa kết nối MQTT tới Adafruit IO nên không gửi được lệnh."""
+
+
+class CommandBusy(Exception):
+    """Thiết bị đang có một lệnh chờ phản hồi."""
+
+
 class AdafruitIoTGateway:
     def __init__(self) -> None:
         self._task: asyncio.Task[None] | None = None
@@ -35,6 +44,8 @@ class AdafruitIoTGateway:
         self._feed_map: dict[str, int] = {}
         self._client: aiomqtt.Client | None = None
         self._background: set[asyncio.Task[None]] = set()
+        # mảng giá trị feed đã gửi và đang chờ phản hồi
+        self._pending: dict[str, tuple[str, asyncio.Future[str]]] = {}
 
     async def start(self) -> None:
         if not config.aio_username or not config.aio_key:
@@ -110,6 +121,49 @@ class AdafruitIoTGateway:
         if self._client is not None:
             await self._client.unsubscribe(self._topic(feed_key))
             print(f"Ngừng nghe feed {feed_key}.")
+
+    async def send_command(self, feed_key: str, value: str, timeout: float) -> str:
+        """Gửi lệnh lên feed thiết bị điều khiển rồi chờ firmware trả lời trên phan-hoi.
+        Trả kết quả firmware báo (THANH_CONG / THAT_BAI); quá thời gian chờ thì TimeoutError."""
+        if self._client is None:
+            raise GatewayUnavailable
+        if feed_key in self._pending:
+            raise CommandBusy
+        future: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+        self._pending[feed_key] = (value, future)
+        try:
+            await self._client.publish(f"{config.aio_username}/feeds/{feed_key}", payload=value, qos=1)
+            return await asyncio.wait_for(future, timeout)
+        except aiomqtt.MqttError as exc:
+            raise GatewayUnavailable from exc
+        finally:
+            self._pending.pop(feed_key, None)
+
+    async def _on_feedback(self, data: Any) -> None:
+        """phan-hoi có dạng feed|giá trị|kết quả.
+        Khớp lệnh đang chờ (cùng feed và giá trị) thì trả kết quả cho lệnh đó; mọi phản hồi THANH_CONG,
+        khớp hay không (bo mạch khởi động lại, nút bấm tại chỗ, phản hồi trễ), đều ghi giá trị điều khiển
+        vào BangGhiDuLieu và cập nhật thời gian hoạt động lần cuối của thiết bị."""
+        raw = data.get("value") if isinstance(data, dict) else None
+        parts = [part.strip() for part in str(raw or "").split("|")]
+        if len(parts) != 3 or not parts[0] or not parts[1]:
+            print(f"Bỏ qua phản hồi sai định dạng: {raw!r}")
+            return
+        feed_key, value, result = parts[0], parts[1], parts[2].upper()
+        pending = self._pending.get(feed_key)
+        if pending is not None and pending[0] == value and not pending[1].done():
+            pending[1].set_result(result)
+        if result != "THANH_CONG":
+            return
+        try:
+            seen_at = parse_utc_timestamp(data["created_at"])
+        except (KeyError, TypeError, ValueError):
+            seen_at = datetime.now(UTC).replace(tzinfo=None, microsecond=0)
+        try:
+            if not await save_control_value(feed_key, value, seen_at):
+                print(f"Bỏ qua phản hồi của feed không phải thiết bị điều khiển: {raw!r}")
+        except Exception as exc:  # noqa: BLE001 - lỗi CSDL khi ghi trạng thái không được làm ngắt vòng nhận MQTT
+            print(f"Không ghi được giá trị điều khiển của {feed_key}: {exc!r}")
 
     async def _save_status(self, data: Any) -> None:
         """Lưu feed trang-thai"""
@@ -195,10 +249,11 @@ class AdafruitIoTGateway:
                     self._client = mqtt_client
                     for feed_key in list(self._feed_map):
                         await mqtt_client.subscribe(self._topic(feed_key))
-                        print(
-                            f"Đã kết nối Adafruit IO, đang nghe {len(self._feed_map)} feed: {', '.join(self._feed_map)}"
-                        )
+                    print(
+                        f"Đã kết nối Adafruit IO, đang nghe {len(self._feed_map)} feed: {', '.join(self._feed_map)}"
+                    )
                     await mqtt_client.subscribe(self._topic(config.aio_feed_trang_thai))
+                    await mqtt_client.subscribe(self._topic(config.aio_feed_phan_hoi))
                     # Đọc bù qua REST sau khi đã subscribe
                     async with httpx.AsyncClient(timeout=20.0) as http_client:
                         for feed_key, ma_thiet_bi in list(self._feed_map.items()):
@@ -217,8 +272,9 @@ class AdafruitIoTGateway:
                             continue
                         feed_key = parts[2]
                         is_status = feed_key == config.aio_feed_trang_thai
+                        is_feedback = feed_key == config.aio_feed_phan_hoi
                         ma_thiet_bi = self._feed_map.get(feed_key)
-                        if ma_thiet_bi is None and not is_status:
+                        if ma_thiet_bi is None and not is_status and not is_feedback:
                             continue
                         try:
                             message_json = json.loads(message.payload.decode("utf-8"))
@@ -227,7 +283,9 @@ class AdafruitIoTGateway:
                             continue
                         # Topic /json gửi thông tin cả feed; điểm dữ liệu (value, created_at) nằm trong "data".
                         point = message_json.get("data") if isinstance(message_json, dict) else None
-                        if is_status:
+                        if is_feedback:
+                            await self._on_feedback(point)
+                        elif is_status:
                             await self._save_status(point)
                         elif await self._save_point(ma_thiet_bi, feed_key, point):
                             print(f"Nhận {feed_key} = {point['value']} ({point['created_at']})")
@@ -235,7 +293,7 @@ class AdafruitIoTGateway:
             except asyncio.CancelledError:
                 self._client = None
                 break
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - vòng kết nối lại phải chạy tiếp sau mọi lỗi
                 self._client = None
                 print(f"Lỗi kết nối Adafruit IO ({exc!r}), thử kết nối lại sau 5s...")
                 await asyncio.sleep(5)

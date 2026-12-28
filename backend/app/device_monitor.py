@@ -8,9 +8,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import SessionLocal
 from app.event_bus import event_bus
+from app.alert_service import DISCONNECT, create_alert, notify_alerts
+
 
 DISCONNECT_RULE_CODE = "CANH_BAO_MAT_KET_NOI"
-DISCONNECT_ALERT_TYPE = 3
 DEFAULT_TIMEOUT_SECONDS = 300
 CHECK_INTERVAL_SECONDS = 60
 
@@ -32,6 +33,7 @@ async def check_disconnected_devices() -> None:
     """Chuyển thiết bị HOAT_DONG quá ngưỡng sang MAT_KET_NOI, tạo cảnh báo loại 3 và phát sự kiện."""
     now_utc = datetime.now(UTC).replace(tzinfo=None, microsecond=0)
     events_to_publish: list[dict] = []
+    alerts_to_publish: list[dict] = []
 
     async with SessionLocal() as session, session.begin():
         timeout_seconds = await get_timeout_seconds(session)
@@ -67,28 +69,10 @@ async def check_disconnected_devices() -> None:
                 {"id": dev_id},
             )
 
-            # Chống trùng cảnh báo mất kết nối đang mở (ma_rule IS NULL nên backend tự kiểm tra)
-            open_alert = (
-                await session.execute(
-                    text("""
-                        SELECT 1 FROM NhatKiCanhBao
-                        WHERE ma_thiet_bi = :id
-                          AND ma_canh_bao = :alert_type
-                          AND trang_thai_xu_ly <> 'DA_XU_LY'
-                        LIMIT 1
-                    """),
-                    {"id": dev_id, "alert_type": DISCONNECT_ALERT_TYPE},
-                )
-            ).first()
-
-            if open_alert is None:
-                await session.execute(
-                    text("""
-                        INSERT INTO NhatKiCanhBao (ma_thiet_bi, ma_rule, thoi_gian_phat, ma_canh_bao)
-                        VALUES (:id, NULL, :now, :alert_type)
-                    """),
-                    {"id": dev_id, "now": now_utc, "alert_type": DISCONNECT_ALERT_TYPE},
-                )
+            # create_alert tự bỏ qua nếu thiết bị đã có cảnh báo mất kết nối đang mở
+            alert = await create_alert(session, dev_id, DISCONNECT, now_utc)
+            if alert:
+                alerts_to_publish.append(alert)
 
             events_to_publish.append(
                 {
@@ -102,7 +86,7 @@ async def check_disconnected_devices() -> None:
 
     for payload in events_to_publish:
         await event_bus.publish("device.status_changed", payload)
-
+    await notify_alerts(created=alerts_to_publish)
 
 class DeviceMonitor:
     def __init__(self) -> None:

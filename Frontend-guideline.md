@@ -1,20 +1,109 @@
-# Frontend ↔ Backend: thay đổi theo nhiệm vụ 14
+# Frontend ↔ Backend: thay đổi theo nhiệm vụ 6, 10, 14, 17, 22
 
-Tài liệu dành cho người làm frontend (repo `fresh-food-storage-frontend`). Nội dung: những gì backend mới có sau nhiệm vụ 14, 14.1–14.3, và frontend cần sửa hoặc làm thêm. Cấu hình chung (`.env.local`), các API đọc đã nối và quy ước thời gian: xem mục "Hướng dẫn cho frontend" trong `backend/README.md`.
+Tài liệu dành cho người làm frontend (repo `fresh-food-storage-frontend`). Nội dung: những gì backend mới có sau các nhiệm vụ 6, 6.1 (đăng nhập JWT), 10 (điều khiển thiết bị), 14, 14.1–14.3 (quản lý thiết bị, trạng thái), 17 (thông báo cảnh báo), 22 (chấm công), và frontend cần sửa hoặc làm thêm. Các API đọc đã nối và quy ước thời gian: xem mục "Hướng dẫn cho frontend" trong `README.md`.
 
 **Việc cần làm, theo thứ tự ưu tiên:**
 
-1. **Bắt buộc:** WebSocket phòng nay gửi nhiều loại tin. Chỉ nối vào biểu đồ các tin `telemetry.created` (mục 1).
-2. Cập nhật trạng thái thiết bị và danh sách thiết bị ở thanh bên theo sự kiện WebSocket, thay cho việc hỏi lại mỗi 5 giây (mục 2, 3).
-3. Hiển thị trạng thái, pin, thời gian hoạt động lần cuối ở chi tiết thiết bị (mục 3).
-4. Màn hình quản lý thiết bị cho chủ doanh nghiệp (mục 4).
-5. Ngừng gọi API cảnh báo chưa có, đang gây hàng loạt lỗi 404 (mục 5).
+1. **Bắt buộc:** đăng nhập bằng JWT và gửi token ở mọi yêu cầu REST và WebSocket (mục 1). Khi frontend xong phần này, backend tắt `X-User-Id` và `?user_id=`; frontend chưa đổi sẽ nhận 401 ở mọi API.
+2. **Bắt buộc:** WebSocket phòng gửi nhiều loại tin. Chỉ nối vào biểu đồ các tin `telemetry.created` (mục 2).
+3. Nút nhận ca, giao ca (mục 5) và nút điều khiển quạt, máy nén: gọi API mới, khóa nút theo trạng thái và ca làm việc, hiển thị kết quả (mục 6).
+4. Hiện thông báo cảnh báo tức thời từ WebSocket (mục 7) và ngừng gọi API cảnh báo chưa có, đang gây hàng loạt lỗi 404.
+5. Cập nhật trạng thái thiết bị và danh sách thiết bị theo sự kiện WebSocket, thay cho việc hỏi lại mỗi 5 giây (mục 3, 4).
+6. Màn hình quản lý thiết bị cho chủ doanh nghiệp (mục 8).
 
 ---
 
-## 1. Các loại tin WebSocket
+## 1. Đăng nhập (nhiệm vụ 6, 6.1)
 
-Địa chỉ không đổi: `ws://localhost:8000/api/ws/storage-rooms/{room_id}?user_id=<VITE_DEV_USER_ID>`. Mọi tin có dạng `{"event": "...", "data": {...}}`. Thời gian là UTC dạng `...+00:00`.
+### Luồng
+
+1. Màn hình đăng nhập gọi `POST /api/auth/login`:
+
+   ```json
+   {"thong_tin_dang_nhap": "chu.an", "mat_khau": "Kho@12345"}
+   ```
+
+   Trả về:
+
+   ```json
+   {"access_token": "eyJhbGciOi...", "token_type": "bearer", "expires_in": 28800,
+    "ma_nguoi_dung": 1, "ma_vai_tro": 1,
+    "ds_quyen": ["room:read", "device:control", "message:send", "alert:manage", "rule:manage",
+                 "schedule:manage", "user:manage", "warehouse:manage", "device:manage"]}
+   ```
+
+2. Lưu `access_token` (ví dụ `localStorage`, để tải lại trang không phải đăng nhập lại). Token sống `expires_in` giây (mặc định 8 giờ). Chưa có refresh token: hết hạn thì đăng nhập lại.
+3. Gọi `GET /api/users/me` để lấy thông tin hiển thị:
+
+   ```json
+   {"ma_nguoi_dung": 5, "ten_nguoi_dung": "Hoàng Văn Em", "thong_tin_dang_nhap": "nv.em",
+    "ma_vai_tro": 3, "ds_quyen": ["room:read", "device:control", "message:send"],
+    "ds_ma_phong_kho": [1, 2], "duoc_dieu_khien": false}
+   ```
+
+   `duoc_dieu_khien`: với nhân viên vận hành và quản lý kho, `true` khi **đang trong ca**, `false` khi chưa nhận ca; với chủ doanh nghiệp (không chấm công) luôn `true` (mục 5, 6).
+4. Đăng xuất: xóa token phía frontend (backend không lưu phiên).
+
+### Gửi token
+
+- **REST:** header `Authorization: Bearer <access_token>` ở **mọi** yêu cầu, trừ `/api/auth/login` và `/api/health`.
+- **WebSocket:** trình duyệt không gắn được header, nên token đi trong tham số: `ws://localhost:8000/api/ws/storage-rooms/{room_id}?token=<access_token>` (dùng `encodeURIComponent`).
+
+Mẫu một hàm gọi API dùng chung:
+
+```js
+const API = import.meta.env.VITE_API_BASE_URL;
+
+export async function api(path, options = {}) {
+  const token = localStorage.getItem("access_token");
+  const res = await fetch(API + path, {
+    ...options,
+    headers: { "Content-Type": "application/json", ...(token && { Authorization: `Bearer ${token}` }), ...options.headers },
+  });
+  if (res.status === 401) {
+    localStorage.removeItem("access_token");
+    window.location.assign("/login"); // token thiếu, sai hoặc hết hạn
+  }
+  return res;
+}
+```
+
+### Lỗi đăng nhập và xác thực
+
+| Mã | `detail` | Hiển thị gợi ý |
+|---|---|---|
+| 401 (đăng nhập) | `Invalid login or password` | "Sai tên đăng nhập hoặc mật khẩu" |
+| 403 (đăng nhập) | `Account is locked` | "Tài khoản đã bị khóa, liên hệ chủ doanh nghiệp" |
+| 401 (API khác) | `Not authenticated`, `Invalid or expired token`, `User not found` | Xóa token, về màn hình đăng nhập |
+| 403 (API khác) | `Account is locked` | Tài khoản vừa bị khóa trong lúc dùng: xóa token, báo như trên |
+| 422 | Danh sách lỗi theo trường | Ô trống hoặc quá dài |
+
+Backend không tiết lộ tài khoản nào tồn tại hay bị khóa với người nhập sai mật khẩu: sai mật khẩu luôn là 401.
+
+### Hiện chức năng theo vai trò
+
+Dùng `ma_vai_tro` hoặc `ds_quyen` để ẩn/hiện mục menu (xem bản thiết kế 3 màn hình theo vai trò). Backend vẫn tự kiểm tra từng API, nên ẩn nút chỉ để giao diện gọn.
+
+| Quyền | Vai trò có | Chức năng |
+|---|---|---|
+| `room:read`, `device:control`, `message:send` | Cả ba | Phòng, dashboard, điều khiển, tin nhắn |
+| `alert:manage`, `rule:manage`, `schedule:manage` | Quản lý kho, chủ doanh nghiệp | Xử lý cảnh báo, rule, lịch tự động (API đang làm) |
+| `user:manage`, `warehouse:manage`, `device:manage` | Chủ doanh nghiệp | Người dùng, cấu trúc kho, thiết bị |
+
+### Cấu hình (`.env.local`)
+
+```
+VITE_API_BASE_URL=http://localhost:8000/api
+VITE_WS_URL=ws://localhost:8000/api/ws/storage-rooms/{room_id}
+```
+
+Bỏ `VITE_DEV_USER_ID` và phần gắn `X-User-Id` / `?user_id=`. Trong lúc chuyển đổi, backend còn chấp nhận hai cách cũ khi đặt `AUTH_VIA_HEADER=true`; tài khoản mẫu đều có mật khẩu `Kho@12345`.
+
+---
+
+## 2. Các loại tin WebSocket
+
+Địa chỉ: `ws://localhost:8000/api/ws/storage-rooms/{room_id}?token=<access_token>` (mục 1). Token sai, hết hạn, tài khoản bị khóa hoặc phòng ngoài phạm vi thì kết nối bị từ chối ngay (trình duyệt báo mã 1006); khi đó gọi `GET /api/users/me` để biết có phải do token. Mọi tin có dạng `{"event": "...", "data": {...}}`. Thời gian là UTC dạng `...+00:00`.
 
 | `event` | Khi nào | `data` | Frontend nên làm |
 |---|---|---|---|
@@ -24,6 +113,10 @@ Tài liệu dành cho người làm frontend (repo `fresh-food-storage-frontend`
 | `device.updated` | Sửa tên, vị trí, MAC, hoặc **chuyển phòng** | Như trên, thêm `ma_phong_kho_cu` | Tải lại danh sách thiết bị (và `/readings`). Chuyển phòng thì tin được gửi tới **cả phòng cũ và phòng mới** |
 | `device.deactivated` | Thiết bị bị ngừng sử dụng | Như `device.created`, `trang_thai_hoat_dong = "NGUNG_SU_DUNG"` | Tải lại danh sách thiết bị; bỏ biểu đồ của thiết bị đó |
 | `device.activated` | Thiết bị được dùng lại | Như `device.created`, `trang_thai_hoat_dong = "MAT_KET_NOI"` | Tải lại danh sách thiết bị |
+| `device.state_changed` | Giá trị điều khiển hiện tại của quạt, máy nén đổi (theo phản hồi của bo mạch) | `ma_thiet_bi`, `ma_phong_kho`, `gia_tri_dieu_khien` (`1`, `0`), `thoi_gian_cap_nhat` | Đổi nút gạt của thiết bị đó (mục 6) |
+| `device.command_executed` | Có người (sau này cả lịch, rule) gửi lệnh tới thiết bị trong phòng | `ma_thiet_bi`, `ma_phong_kho`, `gia_tri`, `ket_qua`, `ma_nguoi_dung`, `ma_lich_trinh`, `ma_rule` | Không bắt buộc: hiện dòng "Quạt A1 vừa được bật" cho người khác đang xem |
+| `alert.created` | Có cảnh báo mới trong phòng | Xem mục 7 | Hiện thông báo, tăng số cảnh báo |
+| `alert.resolved` | Cảnh báo được đóng (ví dụ thiết bị kết nối lại) | Xem mục 7 | Bỏ thông báo, giảm số cảnh báo |
 
 Ví dụ:
 
@@ -53,6 +146,15 @@ ws.onmessage = (e) => {
     case "device.status_changed":
       setDeviceStatus(data.ma_thiet_bi, data.trang_thai_hoat_dong);
       break;
+    case "device.state_changed":
+      setControlValue(data.ma_thiet_bi, data.gia_tri_dieu_khien); // mục 6
+      break;
+    case "alert.created":
+      showAlert(data); // mục 7
+      break;
+    case "alert.resolved":
+      hideAlert(data.ma_nhat_ki_canh_bao);
+      break;
     case "device.created":
     case "device.updated":
     case "device.deactivated":
@@ -68,19 +170,21 @@ ws.onmessage = (e) => {
 
 Trên dashboard của một phòng, `device.updated` có `ma_phong_kho_cu` bằng phòng đang xem và `ma_phong_kho` khác đi nghĩa là thiết bị vừa **rời** phòng. Tải lại danh sách là đủ: thiết bị đó sẽ không còn trong kết quả.
 
-Danh sách thiết bị phía backend **tự cập nhật**. Thiết bị mới đăng ký hoặc vừa chuyển vào phòng sẽ có `telemetry.created` ngay, **không cần đóng và mở lại** WebSocket.
+Tin `device.command_executed` có thể bỏ qua (rơi vào `default`). Danh sách thiết bị phía backend **tự cập nhật**. Thiết bị mới đăng ký hoặc vừa chuyển vào phòng sẽ có `telemetry.created` ngay, **không cần đóng và mở lại** WebSocket.
 
 **Khi WebSocket mất kết nối:** kết nối lại, rồi gọi lại cả `/readings` **và** `/devices`, vì trong lúc mất kết nối có thể đã lỡ tin trạng thái hoặc thay đổi thiết bị.
 
 ---
 
-## 2. Danh sách thiết bị (thanh bên và dashboard)
+## 3. Danh sách thiết bị (thanh bên và dashboard)
 
 - Nguồn dữ liệu vẫn là `GET /api/storage-rooms/{room_id}/devices` (mặc định không có thiết bị `NGUNG_SU_DUNG`):
 
   ```json
   [{"ma_thiet_bi": 1, "ten_thiet_bi": "Nhiệt độ A1", "ten_phan_loai": "Cảm biến nhiệt độ",
-    "don_vi_do": "°C", "trang_thai_hoat_dong": "HOAT_DONG"}]
+    "don_vi_do": "°C", "trang_thai_hoat_dong": "HOAT_DONG", "gia_tri_dieu_khien": null},
+   {"ma_thiet_bi": 12, "ten_thiet_bi": "Quạt A1", "ten_phan_loai": "Quạt thông gió",
+    "don_vi_do": null, "trang_thai_hoat_dong": "HOAT_DONG", "gia_tri_dieu_khien": 1}]
   ```
 
 - **Đổi cách cập nhật:**
@@ -94,7 +198,7 @@ Danh sách thiết bị phía backend **tự cập nhật**. Thiết bị mới 
 
 ---
 
-## 3. Trạng thái thiết bị
+## 4. Trạng thái thiết bị
 
 | Giá trị | Hiển thị gợi ý | Ý nghĩa |
 |---|---|---|
@@ -104,7 +208,7 @@ Danh sách thiết bị phía backend **tự cập nhật**. Thiết bị mới 
 
 Thay đổi so với trước:
 
-- **Thiết bị điều khiển (quạt, máy nén) nay có trạng thái thật.** Trước đây luôn `HOAT_DONG`; nay chuyển `MAT_KET_NOI` khi bo mạch không gửi tin trạng thái quá 5 phút. Giao diện điều khiển nên **khóa nút bật/tắt** khi thiết bị `MAT_KET_NOI` hoặc `NGUNG_SU_DUNG` (UC09-E1; nhiệm vụ 10 sẽ chặn ở backend).
+- **Thiết bị điều khiển (quạt, máy nén) nay có trạng thái thật.** Trước đây luôn `HOAT_DONG`; nay chuyển `MAT_KET_NOI` khi bo mạch không gửi tin trạng thái quá 5 phút. Giao diện điều khiển nên **khóa nút bật/tắt** khi thiết bị `MAT_KET_NOI` hoặc `NGUNG_SU_DUNG` (UC09-E1); backend cũng chặn và trả 409 (mục 6).
 - **Thiết bị mới đăng ký bắt đầu ở `MAT_KET_NOI`.** Nếu `thoi_gian_hoat_dong_lan_cuoi` là `null`, nên hiện "Chưa kết nối lần nào" thay cho "Mất kết nối".
 - **Pin** (`dung_luong_pin`) nay được bo mạch cập nhật mỗi phút, cho mọi thiết bị trên cùng bo mạch, kể cả quạt. Giá trị `null` nghĩa là chưa có, ví dụ vừa thay bo mạch.
 
@@ -114,14 +218,130 @@ Chi tiết thiết bị (`GET /api/devices/{device_id}`) đã có đủ trườn
 {"ma_thiet_bi": 12, "ten_thiet_bi": "Quạt A1", "dia_chi_mac": "30:83:98:7D:14:34", "feed_key": "a1-quat",
  "vi_tri_trong_phong": "Nắp thùng", "trang_thai_hoat_dong": "HOAT_DONG", "dung_luong_pin": 100,
  "thoi_gian_hoat_dong_lan_cuoi": "2026-12-26T05:00:00+00:00", "ma_phong_kho": 1, "ten_phong_kho": "Phòng cấp đông A1",
- "ten_phan_loai": "Quạt thông gió", "don_vi_do": null, "thiet_lap_rule": [], "ban_ghi_moi_nhat": null}
+ "ten_phan_loai": "Quạt thông gió", "don_vi_do": null, "gia_tri_dieu_khien": 1,
+ "thiet_lap_rule": [], "ban_ghi_moi_nhat": {"thoi_gian_ghi": "2026-12-26T04:58:12+00:00", "gia_tri_thong_so": 1}}
 ```
+
+`gia_tri_dieu_khien` là giá trị bo mạch **xác nhận** gần nhất của quạt, máy nén (số): `1` đang bật, `0` đang tắt, `null` chưa biết (bo mạch chưa phản hồi lần nào). Cảm biến luôn `null`.
+
+Với quạt, máy nén, `ban_ghi_moi_nhat` là lần xác nhận gần nhất (giá trị kèm thời điểm), và `GET /api/devices/{device_id}/readings` trả **lịch sử bật/tắt** (`gia_tri_thong_so` 1/0, mới trước) thay vì lỗi 400 như trước. Có thể dùng để vẽ dải "đang chạy" theo thời gian; không vẽ chung với biểu đồ số đo.
 
 Gợi ý hiển thị: trạng thái, pin, "Hoạt động lần cuối: <giờ Việt Nam>" (đổi từ UTC như các trường thời gian khác). Trang chi tiết đang mở cũng nên nghe `device.status_changed` của thiết bị đó, hoặc tải lại định kỳ.
 
 ---
 
-## 4. Màn hình quản lý thiết bị (mới, chỉ chủ doanh nghiệp)
+## 5. Nhận ca, giao ca (nhiệm vụ 22)
+
+Nhân viên vận hành và quản lý kho phải **nhận ca** trước khi điều khiển thiết bị. Chủ doanh nghiệp không chấm công (ẩn nút với `ma_vai_tro === 1`).
+
+| Thao tác | Gọi | Kết quả |
+|---|---|---|
+| Nhận ca | `POST /api/attendance/check-in` `{"mat_khau": "..."}` | 201 + ca vừa mở |
+| Giao ca | `POST /api/attendance/check-out` `{"mat_khau": "..."}` | 200 + ca vừa đóng |
+| Ca đang mở của mình | `GET /api/attendance?chi_ca_mo=true` | `items` rỗng hoặc một ca |
+| Lịch sử ca (mình; quản lý, chủ doanh nghiệp xem cả cấp dưới) | `GET /api/attendance?ma_nguoi_dung=&start=&end=&limit=&offset=` | `{"items", "total", "limit", "offset"}` |
+
+```json
+{"ma_nhat_ki_cham_cong": 7, "ma_nguoi_dung": 5, "ten_nguoi_dung": "Hoàng Văn Em",
+ "thoi_gian_nhan_ca": "2026-12-27T01:00:00+00:00", "thoi_gian_giao_ca": null, "dang_mo": true}
+```
+
+- Cả hai nút đều **hỏi lại mật khẩu** (hộp thoại nhập mật khẩu), theo UC12.
+- Sau khi nhận hoặc giao ca thành công, gọi lại `GET /api/users/me` để cập nhật `duoc_dieu_khien` và mở/khóa nút điều khiển.
+- Gợi ý vị trí: đầu trang Tổng quan của nhân viên và quản lý kho ("Đang trong ca từ 08:00" + nút Giao ca, hoặc nút Nhận ca).
+
+| Mã | `detail` | Hiển thị gợi ý |
+|---|---|---|
+| 400 | `Incorrect password` | "Mật khẩu không đúng" (**không** đăng xuất) |
+| 409 | `A shift is already open` | "Bạn đang trong ca" (tải lại trạng thái ca) |
+| 409 | `No open shift` | "Bạn chưa nhận ca" |
+| 403 | `Only assigned staff or room managers can check in` | "Tài khoản chưa được phân công phòng nào" |
+| 404 | `User not found` (lịch sử ca) | Người đó không thuộc quyền quản lý |
+
+---
+
+## 6. Điều khiển quạt, máy nén (nhiệm vụ 10)
+
+### Khi nào hiện và khi nào khóa nút
+
+- Chỉ hiện với thiết bị điều khiển (`don_vi_do === null`), ở chi tiết thiết bị và (nếu muốn) ở dashboard phòng.
+- Vị trí nút gạt theo `gia_tri_dieu_khien` (mục 4); `null` thì hiện "Chưa rõ trạng thái". Giá trị này chỉ đổi khi bo mạch phản hồi qua feed `phan-hoi`, cho từng thiết bị.
+- **Khóa nút** khi:
+
+| Điều kiện | Lý do | Gợi ý hiển thị |
+|---|---|---|
+| `trang_thai_hoat_dong` khác `HOAT_DONG` | Thiết bị mất kết nối hoặc đã ngừng (UC09-E1) | "Thiết bị mất kết nối" |
+| `duoc_dieu_khien === false` (từ `/users/me`) | Nhân viên vận hành, quản lý kho chưa nhận ca (UC09-E5) | "Nhận ca để điều khiển thiết bị" |
+| Đang chờ kết quả lệnh trước | Mỗi thiết bị chỉ một lệnh chờ | Vòng xoay trên nút |
+
+Khóa nút chỉ để giao diện rõ ràng; backend vẫn kiểm tra lại và trả lỗi như bảng dưới, vì API có thể được gọi thẳng và token còn hạn sau khi giao ca. Khi nhận ca hoặc giao ca (mục 5), gọi lại `GET /api/users/me` để cập nhật `duoc_dieu_khien`.
+
+### Gửi lệnh
+
+```
+POST /api/devices/{device_id}/commands
+{"gia_tri": 1}        // 1 = bật, 0 = tắt
+```
+
+Backend gửi lệnh tới bo mạch và **giữ yêu cầu cho tới khi bo mạch xác nhận** (thường dưới 2 giây, tối đa 5 giây). Đặt thời gian chờ của `fetch` lớn hơn 5 giây, ví dụ 10 giây, và hiện trạng thái "Đang gửi lệnh…".
+
+Thành công:
+
+```json
+{"ma_thiet_bi": 12, "gia_tri": 1, "ket_qua": "THANH_CONG"}
+```
+
+| Mã | `detail` | Ý nghĩa | Hiển thị gợi ý |
+|---|---|---|---|
+| 200 | – | Bo mạch đã xác nhận | Đổi nút gạt; "Đã bật quạt" |
+| 403 | `Check in before controlling devices` | Chưa nhận ca | "Nhận ca để điều khiển thiết bị" |
+| 404 | `Device not found` | Thiết bị không tồn tại hoặc ngoài phạm vi | "Không tìm thấy thiết bị" |
+| 409 | `Device is MAT_KET_NOI` / `Device is NGUNG_SU_DUNG` | Thiết bị không hoạt động | "Thiết bị mất kết nối, không gửi được lệnh" |
+| 409 | `Another command for this device is in progress` | Có người khác vừa gửi lệnh | "Thiết bị đang xử lý lệnh khác, thử lại sau vài giây" |
+| 422 | `Sensors cannot receive commands` hoặc lỗi trường | Gửi tới cảm biến, `gia_tri` khác 0/1 | Lỗi giao diện, không nên xảy ra |
+| 502 | `Device reported a failure` | Bo mạch báo không làm được | "Thiết bị báo lỗi khi thực hiện lệnh" |
+| 503 | `Not connected to Adafruit IO` | Backend mất kết nối tới Adafruit | "Hệ thống tạm thời không gửi được lệnh" |
+| 504 | `Device did not respond in time` | Bo mạch không phản hồi trong thời gian chờ | "Thiết bị không phản hồi. Trạng thái chưa rõ", **không** đổi nút gạt |
+
+- Chỉ lệnh thật sự gửi tới bo mạch mới được ghi vào nhật kí thao tác (200, 502, 504). Lệnh bị chặn (403, 404, 409, 422, 503) không được ghi.
+- 504 không có nghĩa là thiết bị chưa đổi: bo mạch có thể đã làm nhưng phản hồi bị trễ. Backend tạo cảnh báo "Không phản hồi lệnh" (mục 7); nếu sau đó bo mạch phản hồi, `device.state_changed` cập nhật nút gạt và `alert.resolved` đóng cảnh báo.
+- **Nguồn đúng của nút gạt là `gia_tri_dieu_khien` và sự kiện `device.state_changed`**, không phải lần bấm của người dùng. Trạng thái có thể đổi do người khác, do bo mạch khởi động lại hoặc do nút bấm tại chỗ.
+
+---
+
+## 7. Thông báo cảnh báo (nhiệm vụ 17, chuẩn bị cho 18)
+
+Backend phát cảnh báo qua WebSocket của phòng ngay khi ghi vào CSDL:
+
+```json
+{"event": "alert.created",
+ "data": {"ma_nhat_ki_canh_bao": 41, "ma_canh_bao": 3, "ten_phan_loai_canh_bao": "Mất kết nối",
+          "ma_thiet_bi": 12, "ten_thiet_bi": "Quạt A1", "ma_phong_kho": 1, "ma_rule": null,
+          "gia_tri_canh_bao": null, "trang_thai_xu_ly": "CHUA_XU_LY",
+          "noi_dung": "Quạt A1 không gửi dữ liệu từ 27/12/2026 21:55",
+          "thoi_gian_phat": "2026-12-27T15:00:00+00:00"}}
+
+{"event": "alert.resolved",
+ "data": {"ma_nhat_ki_canh_bao": 41, "ma_canh_bao": 3, "ma_thiet_bi": 12, "ma_phong_kho": 1,
+          "trang_thai_xu_ly": "DA_XU_LY", "thoi_gian_xu_ly": "2026-12-27T15:03:10+00:00",
+          "ghi_chu_xu_ly": "Thiết bị đã gửi dữ liệu trở lại"}}
+```
+
+| `ma_canh_bao` | Loại | Hiện có |
+|---|---|---|
+| 1, 2 | Vượt ngưỡng trên, dưới ngưỡng dưới | Khi có rule engine (nhiệm vụ 11) |
+| 3 | Mất kết nối | **Có** (tự đóng khi thiết bị gửi lại) |
+| 4 | Không phản hồi lệnh | **Có** (tự đóng khi bo mạch phản hồi lại) |
+| 5 | Pin yếu | Khi có rule engine |
+
+- `noi_dung` là câu hoàn chỉnh, hiện thẳng lên thông báo. Thời gian trong `noi_dung` đã là giờ Việt Nam; các trường thời gian khác vẫn là UTC.
+- Gợi ý: hiện thông báo nổi (toast) và số cảnh báo trên thanh bên; `alert.resolved` thì bỏ thông báo tương ứng.
+- **Chỉ trình duyệt đang mở WebSocket của phòng** mới nhận thông báo. Chưa có WebSocket theo người dùng, nên quản lý không mở phòng sẽ không thấy.
+- **Chưa có API danh sách cảnh báo** (nhiệm vụ 18): frontend đang gọi `GET /api/storage-rooms/{room_id}/alerts?status=open` lặp lại và nhận 404. Tạm tắt phần gọi này, hoặc gặp 404 thì ẩn khối cảnh báo và **ngừng gọi lại** cho tới khi tải lại trang. Cảnh báo đã có trước khi mở trang vì vậy chưa hiện được; trạng thái `MAT_KET_NOI` của thiết bị vẫn cho biết thiết bị nào mất kết nối.
+
+---
+
+## 8. Màn hình quản lý thiết bị (mới, chỉ chủ doanh nghiệp)
 
 ### Ai được thấy
 
@@ -151,7 +371,7 @@ Form **thêm**:
 | `ma_phan_loai` | Có | Chọn từ `/device-types` |
 | `ma_phong_kho` | Có | Chọn từ `GET /api/storage-rooms` |
 | `feed_key` | Có | Chữ thường, số, dấu `-`; ví dụ `a2-nhiet-do`. Gợi ý tự sinh từ mã phòng và loại |
-| `dia_chi_mac` | Không | MAC của **bo mạch** (firmware in ra khi khởi động), dạng `AA:BB:CC:DD:EE:FF`. Các thiết bị trên cùng bo mạch dùng chung MAC |
+| `dia_chi_mac` | **Có** | MAC của **bo mạch** (firmware in ra khi khởi động), dạng `AA:BB:CC:DD:EE:FF`. Các thiết bị trên cùng bo mạch dùng chung MAC; nên cho chọn lại MAC đã dùng trong phòng để tránh gõ sai |
 | `vi_tri_trong_phong` | Không | Tối đa 100 ký tự |
 
 Form **sửa** chỉ có `ten_thiet_bi`, `vi_tri_trong_phong`, `ma_phong_kho`, `dia_chi_mac`:
@@ -173,27 +393,16 @@ Lỗi trả về dạng `{"detail": "..."}` (thông báo tiếng Anh); lỗi 422
 | 400 | `Device type not found` / `No fields to update` | Lỗi form |
 | 404 | `Storage room not found` / `Device not found` | "Không tìm thấy phòng/thiết bị" |
 | 403 | `Only business owners can manage devices` | "Chỉ chủ doanh nghiệp được quản lý thiết bị" |
-| 422 | Danh sách lỗi theo trường (`feed_key`, `dia_chi_mac`...) | Đánh dấu ô bị lỗi |
+| 422 | Danh sách lỗi theo trường (`feed_key`, `dia_chi_mac`...); thiếu `dia_chi_mac` cũng là 422 | Đánh dấu ô bị lỗi |
+| 409 | `Set dia_chi_mac before activating this device` | "Nhập địa chỉ MAC trước khi dùng lại thiết bị" (thiết bị cũ chưa có MAC) |
 
-Sau khi thêm, sửa, ngừng hoặc dùng lại thành công, mọi trình duyệt đang mở phòng liên quan sẽ nhận sự kiện `device.*` qua WebSocket (mục 1), nên không cần tự đồng bộ giữa các tab.
-
----
-
-## 5. API cảnh báo chưa có
-
-Frontend đang gọi `GET /api/storage-rooms/{room_id}/alerts?status=open` lặp lại, và backend trả **404** vì API này **chưa có**. Console và log backend vì vậy đầy lỗi.
-
-Trước mắt, chọn một trong hai cách:
-- Tạm tắt phần gọi API này.
-- Gặp 404 thì ẩn khối cảnh báo, và **ngừng gọi lại** cho tới khi tải lại trang.
-
-Trạng thái mất kết nối của thiết bị đã có sẵn qua `trang_thai_hoat_dong` và `device.status_changed`. Có thể dùng hai nguồn này để hiện cảnh báo "thiết bị mất kết nối" trong lúc chờ API cảnh báo.
+Sau khi thêm, sửa, ngừng hoặc dùng lại thành công, mọi trình duyệt đang mở phòng liên quan sẽ nhận sự kiện `device.*` qua WebSocket (mục 2), nên không cần tự đồng bộ giữa các tab.
 
 ---
 
-## 6. Kiểm tra sau khi sửa
+## 9. Kiểm tra sau khi sửa
 
-Chạy backend, mở dashboard phòng 1 với `VITE_DEV_USER_ID=1`, và mở `/docs` ở tab khác:
+Chạy backend, đăng nhập `chu.an` (mật khẩu `Kho@12345`), mở dashboard phòng 1, và mở `/docs` ở tab khác (bấm **Authorize**, dán token lấy từ `POST /api/auth/login`):
 
 | # | Làm (ở `/docs` hoặc Adafruit) | Giao diện phải |
 |---|---|---|
@@ -204,4 +413,12 @@ Chạy backend, mở dashboard phòng 1 với `VITE_DEV_USER_ID=1`, và mở `/d
 | 5 | `DELETE /api/devices/{id}` | Thiết bị biến khỏi danh sách; màn hình quản lý (có `include_inactive=true`) hiện "Ngừng sử dụng" |
 | 6 | Tắt bo mạch (hoặc ngừng gửi `trang-thai`) hơn 5 phút | Quạt A1 chuyển **Mất kết nối**, nút điều khiển bị khóa |
 | 7 | Tắt rồi bật lại backend khi dashboard đang mở | WebSocket kết nối lại, dữ liệu và trạng thái được tải lại |
-| 8 | Đăng nhập bằng `VITE_DEV_USER_ID=3` (quản lý kho) | Không thấy các nút quản lý thiết bị |
+| 8 | Đăng nhập `ql.cuong` (quản lý kho) | Không thấy các nút quản lý thiết bị |
+| 9 | Đăng nhập sai mật khẩu; đăng nhập `nv.khoa` | "Sai tên đăng nhập hoặc mật khẩu"; "Tài khoản đã bị khóa" |
+| 10 | Xóa token trong `localStorage` rồi tải lại trang | Về màn hình đăng nhập, không có vòng lặp gọi API lỗi |
+| 11 | Đăng nhập `nv.em`, giao ca (nhập mật khẩu) | Nút điều khiển bị khóa, có dòng "Nhận ca để điều khiển thiết bị". Nhận ca lại thì nút mở |
+| 11a | Nhận ca với mật khẩu sai | "Mật khẩu không đúng", **vẫn** đăng nhập |
+| 12 | `chu.an` bật Quạt A1, bo mạch (hoặc lệnh A6 trong `firmware/adafruit.http`) xác nhận | Vòng xoay rồi "Đã bật quạt"; nút gạt ở vị trí bật; tab thứ hai đang mở cùng phòng cũng đổi nút gạt |
+| 13 | Bật quạt mà bo mạch không phản hồi | Sau khoảng 5 giây: "Thiết bị không phản hồi", nút gạt **không** đổi; có thông báo cảnh báo "Không phản hồi lệnh" |
+| 14 | Tắt bo mạch (hoặc ngừng gửi `trang-thai`) hơn 5 phút | Có thông báo "Mất kết nối"; gửi lại thì thông báo biến mất |
+| 15 | Console và log backend | Không còn lỗi 404 lặp lại của `/alerts`, không có 401 ngoài lúc token hết hạn |
