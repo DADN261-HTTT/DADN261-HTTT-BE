@@ -11,13 +11,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import assistant, auth, devices, messages, realtime, reports, storage_rooms, users, warehouses
+from app import assistant, auth, device_management, devices, messages, realtime, reports, storage_rooms, users, warehouses
 from app.configuration import config
 from app.database import get_session
-from app.iot_gateway import iot_gateway
-
 from app.device_monitor import device_monitor
-
+from app.iot_gateway import iot_gateway
 
 
 
@@ -47,6 +45,7 @@ app.include_router(devices.router)
 app.include_router(warehouses.router)
 app.include_router(users.router)
 app.include_router(messages.router)
+app.include_router(device_management.router)
 app.include_router(reports.router)
 app.include_router(assistant.router)
 
