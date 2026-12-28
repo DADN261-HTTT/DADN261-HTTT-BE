@@ -15,8 +15,8 @@ bearer_scheme = HTTPBearer(auto_error=False)
 
 OWNER, MANAGER, OPERATOR = 1, 2, 3
 
-_OPERATOR_PERMISSIONS = ["room:read", "device:control", "message:send"]
-_MANAGER_PERMISSIONS = [*_OPERATOR_PERMISSIONS, "alert:manage", "rule:manage", "schedule:manage"]
+_OPERATOR_PERMISSIONS = ["room:read", "device:control", "message:send", "alert:manage"]
+_MANAGER_PERMISSIONS = [*_OPERATOR_PERMISSIONS, "rule:manage", "schedule:manage"]
 _OWNER_PERMISSIONS = [*_MANAGER_PERMISSIONS, "user:manage", "warehouse:manage", "device:manage"]
 ROLE_PERMISSIONS: dict[int, list[str]] = {
     OWNER: _OWNER_PERMISSIONS,

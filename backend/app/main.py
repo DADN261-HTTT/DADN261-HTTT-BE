@@ -22,6 +22,9 @@ from app import (
     users,
     warehouses,
     attendance,
+    audit_logs,
+    alerts,
+    notifications,
 )
 from app.configuration import config
 from app.database import get_session
@@ -58,6 +61,9 @@ app.include_router(messages.router)
 app.include_router(device_management.router)
 app.include_router(device_control.router)
 app.include_router(attendance.router)
+app.include_router(alerts.router)
+app.include_router(audit_logs.router)
+app.include_router(notifications.router)
 
 
 @app.get("/api/health", tags=["System"])

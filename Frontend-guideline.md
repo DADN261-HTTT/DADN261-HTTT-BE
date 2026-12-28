@@ -1,15 +1,16 @@
-# Frontend ↔ Backend: thay đổi theo nhiệm vụ 6, 10, 14, 17, 22
+# Frontend ↔ Backend: thay đổi theo nhiệm vụ 6, 10, 14, 17, 18, 20, 22
 
-Tài liệu dành cho người làm frontend (repo `fresh-food-storage-frontend`). Nội dung: những gì backend mới có sau các nhiệm vụ 6, 6.1 (đăng nhập JWT), 10 (điều khiển thiết bị), 14, 14.1–14.3 (quản lý thiết bị, trạng thái), 17 (thông báo cảnh báo), 22 (chấm công), và frontend cần sửa hoặc làm thêm. Các API đọc đã nối và quy ước thời gian: xem mục "Hướng dẫn cho frontend" trong `README.md`.
+Tài liệu dành cho người làm frontend (repo `fresh-food-storage-frontend`). Nội dung: những gì backend mới có sau các nhiệm vụ 6, 6.1 (đăng nhập JWT), 10 (điều khiển thiết bị), 14, 14.1–14.3 (quản lý thiết bị, trạng thái), 17 (thông báo cảnh báo), 18 (xem, leo thang, xử lý cảnh báo), 20 (nhật kí), 22 (chấm công), và frontend cần sửa hoặc làm thêm. Các API đọc đã nối và quy ước thời gian: xem mục "Hướng dẫn cho frontend" trong `README.md`.
 
 **Việc cần làm, theo thứ tự ưu tiên:**
 
 1. **Bắt buộc:** đăng nhập bằng JWT và gửi token ở mọi yêu cầu REST và WebSocket (mục 1). Khi frontend xong phần này, backend tắt `X-User-Id` và `?user_id=`; frontend chưa đổi sẽ nhận 401 ở mọi API.
 2. **Bắt buộc:** WebSocket phòng gửi nhiều loại tin. Chỉ nối vào biểu đồ các tin `telemetry.created` (mục 2).
 3. Nút nhận ca, giao ca (mục 5) và nút điều khiển quạt, máy nén: gọi API mới, khóa nút theo trạng thái và ca làm việc, hiển thị kết quả (mục 6).
-4. Hiện thông báo cảnh báo tức thời từ WebSocket (mục 7) và ngừng gọi API cảnh báo chưa có, đang gây hàng loạt lỗi 404.
+4. Cảnh báo (mục 7): đổi đường gọi cũ `/storage-rooms/{room_id}/alerts` (đang trả 404 hàng loạt) sang `GET /api/alerts`; hiện thông báo tức thời từ WebSocket; nút leo thang, xử lý.
 5. Cập nhật trạng thái thiết bị và danh sách thiết bị theo sự kiện WebSocket, thay cho việc hỏi lại mỗi 5 giây (mục 3, 4).
 6. Màn hình quản lý thiết bị cho chủ doanh nghiệp (mục 8).
+7. Màn hình nhật kí: thao tác, cảnh báo, chấm công (mục 9).
 
 ---
 
@@ -37,11 +38,11 @@ Tài liệu dành cho người làm frontend (repo `fresh-food-storage-frontend`
 
    ```json
    {"ma_nguoi_dung": 5, "ten_nguoi_dung": "Hoàng Văn Em", "thong_tin_dang_nhap": "nv.em",
-    "ma_vai_tro": 3, "ds_quyen": ["room:read", "device:control", "message:send"],
+    "ma_vai_tro": 3, "ds_quyen": ["room:read", "device:control", "message:send", "alert:manage"],
     "ds_ma_phong_kho": [1, 2], "duoc_dieu_khien": false}
    ```
 
-   `duoc_dieu_khien`: với nhân viên vận hành và quản lý kho, `true` khi **đang trong ca**, `false` khi chưa nhận ca; với chủ doanh nghiệp (không chấm công) luôn `true` (mục 5, 6).
+   `duoc_dieu_khien`: với nhân viên vận hành và quản lý kho, `true` khi **đang trong ca**, `false` khi chưa nhận ca; với chủ doanh nghiệp (không chấm công) luôn `true`. Dùng để khóa nút điều khiển (mục 6) **và** nút leo thang, xử lý cảnh báo (mục 7).
 4. Đăng xuất: xóa token phía frontend (backend không lưu phiên).
 
 ### Gửi token
@@ -86,8 +87,8 @@ Dùng `ma_vai_tro` hoặc `ds_quyen` để ẩn/hiện mục menu (xem bản thi
 
 | Quyền | Vai trò có | Chức năng |
 |---|---|---|
-| `room:read`, `device:control`, `message:send` | Cả ba | Phòng, dashboard, điều khiển, tin nhắn |
-| `alert:manage`, `rule:manage`, `schedule:manage` | Quản lý kho, chủ doanh nghiệp | Xử lý cảnh báo, rule, lịch tự động (API đang làm) |
+| `room:read`, `device:control`, `message:send`, `alert:manage` | Cả ba | Phòng, dashboard, điều khiển, tin nhắn, xử lý cảnh báo |
+| `rule:manage`, `schedule:manage` | Quản lý kho, chủ doanh nghiệp | Rule, lịch tự động (API đang làm) |
 | `user:manage`, `warehouse:manage`, `device:manage` | Chủ doanh nghiệp | Người dùng, cấu trúc kho, thiết bị |
 
 ### Cấu hình (`.env.local`)
@@ -115,8 +116,9 @@ Bỏ `VITE_DEV_USER_ID` và phần gắn `X-User-Id` / `?user_id=`. Trong lúc c
 | `device.activated` | Thiết bị được dùng lại | Như `device.created`, `trang_thai_hoat_dong = "MAT_KET_NOI"` | Tải lại danh sách thiết bị |
 | `device.state_changed` | Giá trị điều khiển hiện tại của quạt, máy nén đổi (theo phản hồi của bo mạch) | `ma_thiet_bi`, `ma_phong_kho`, `gia_tri_dieu_khien` (`1`, `0`), `thoi_gian_cap_nhat` | Đổi nút gạt của thiết bị đó (mục 6) |
 | `device.command_executed` | Có người (sau này cả lịch, rule) gửi lệnh tới thiết bị trong phòng | `ma_thiet_bi`, `ma_phong_kho`, `gia_tri`, `ket_qua`, `ma_nguoi_dung`, `ma_lich_trinh`, `ma_rule` | Không bắt buộc: hiện dòng "Quạt A1 vừa được bật" cho người khác đang xem |
-| `alert.created` | Có cảnh báo mới trong phòng | Xem mục 7 | Hiện thông báo, tăng số cảnh báo |
-| `alert.resolved` | Cảnh báo được đóng (ví dụ thiết bị kết nối lại) | Xem mục 7 | Bỏ thông báo, giảm số cảnh báo |
+| `alert.created` | Có cảnh báo mới trong phòng | Cảnh báo (mục 7) | Hiện thông báo, tăng số cảnh báo |
+| `alert.escalated` | Cảnh báo được leo thang (bằng tay hoặc tự động sau 15 phút) | Cảnh báo, thêm `tu_dong` | Đổi nhãn trạng thái; quản lý, chủ doanh nghiệp: hiện thông báo nổi bật |
+| `alert.resolved` | Cảnh báo được xử lý, hoặc hệ thống tự đóng (thiết bị kết nối lại) | Cảnh báo, thêm `tu_dong` | Bỏ thông báo, giảm số cảnh báo |
 
 Ví dụ:
 
@@ -150,7 +152,8 @@ ws.onmessage = (e) => {
       setControlValue(data.ma_thiet_bi, data.gia_tri_dieu_khien); // mục 6
       break;
     case "alert.created":
-      showAlert(data); // mục 7
+    case "alert.escalated":
+      upsertAlert(data); // mục 7: thêm mới hoặc thay cảnh báo cùng ma_nhat_ki_canh_bao
       break;
     case "alert.resolved":
       hideAlert(data.ma_nhat_ki_canh_bao);
@@ -247,7 +250,7 @@ Nhân viên vận hành và quản lý kho phải **nhận ca** trước khi đi
 ```
 
 - Cả hai nút đều **hỏi lại mật khẩu** (hộp thoại nhập mật khẩu), theo UC12.
-- Sau khi nhận hoặc giao ca thành công, gọi lại `GET /api/users/me` để cập nhật `duoc_dieu_khien` và mở/khóa nút điều khiển.
+- Sau khi nhận hoặc giao ca thành công, gọi lại `GET /api/users/me` để cập nhật `duoc_dieu_khien` và mở/khóa nút điều khiển, nút leo thang, xử lý cảnh báo.
 - Gợi ý vị trí: đầu trang Tổng quan của nhân viên và quản lý kho ("Đang trong ca từ 08:00" + nút Giao ca, hoặc nút Nhận ca).
 
 | Mã | `detail` | Hiển thị gợi ý |
@@ -309,35 +312,94 @@ Thành công:
 
 ---
 
-## 7. Thông báo cảnh báo (nhiệm vụ 17, chuẩn bị cho 18)
+## 7. Cảnh báo (nhiệm vụ 17, 18)
 
-Backend phát cảnh báo qua WebSocket của phòng ngay khi ghi vào CSDL:
+### Dạng một cảnh báo
+
+REST và mọi sự kiện `alert.*` dùng cùng một dạng:
 
 ```json
-{"event": "alert.created",
- "data": {"ma_nhat_ki_canh_bao": 41, "ma_canh_bao": 3, "ten_phan_loai_canh_bao": "Mất kết nối",
-          "ma_thiet_bi": 12, "ten_thiet_bi": "Quạt A1", "ma_phong_kho": 1, "ma_rule": null,
-          "gia_tri_canh_bao": null, "trang_thai_xu_ly": "CHUA_XU_LY",
-          "noi_dung": "Quạt A1 không gửi dữ liệu từ 27/12/2026 21:55",
-          "thoi_gian_phat": "2026-12-27T15:00:00+00:00"}}
-
-{"event": "alert.resolved",
- "data": {"ma_nhat_ki_canh_bao": 41, "ma_canh_bao": 3, "ma_thiet_bi": 12, "ma_phong_kho": 1,
-          "trang_thai_xu_ly": "DA_XU_LY", "thoi_gian_xu_ly": "2026-12-27T15:03:10+00:00",
-          "ghi_chu_xu_ly": "Thiết bị đã gửi dữ liệu trở lại"}}
+{"ma_nhat_ki_canh_bao": 5, "ma_canh_bao": 1, "ten_phan_loai_canh_bao": "Vượt ngưỡng trên",
+ "noi_dung": "Độ ẩm A1 đo được 97%, cao hơn ngưỡng trên 95%",
+ "ma_thiet_bi": 2, "ten_thiet_bi": "Độ ẩm A1", "ma_phong_kho": 1, "ten_phong_kho": "Phòng cấp đông A1",
+ "ma_rule": 3, "ten_rule": "Độ ẩm bảo quản", "gia_tri_canh_bao": 97.0, "don_vi_do": "%",
+ "thoi_gian_phat": "2026-12-28T11:57:27+00:00", "trang_thai_xu_ly": "CHUA_XU_LY",
+ "ma_nguoi_xu_ly": null, "ten_nguoi_xu_ly": null, "thoi_gian_xu_ly": null, "ghi_chu_xu_ly": null}
 ```
+
+- `noi_dung` là câu hoàn chỉnh, hiện thẳng lên giao diện; thời gian trong câu đã là giờ Việt Nam, các trường thời gian khác vẫn là UTC.
+- Sự kiện `alert.escalated`, `alert.resolved` có thêm `tu_dong`: `true` khi hệ thống tự làm (tự leo thang, thiết bị kết nối lại), `false` khi có người bấm.
 
 | `ma_canh_bao` | Loại | Hiện có |
 |---|---|---|
-| 1, 2 | Vượt ngưỡng trên, dưới ngưỡng dưới | Khi có rule engine (nhiệm vụ 11) |
+| 1, 2 | Vượt ngưỡng trên, dưới ngưỡng dưới | Khi có rule engine (nhiệm vụ 11); dữ liệu mẫu có sẵn vài cảnh báo |
 | 3 | Mất kết nối | **Có** (tự đóng khi thiết bị gửi lại) |
 | 4 | Không phản hồi lệnh | **Có** (tự đóng khi bo mạch phản hồi lại) |
 | 5 | Pin yếu | Khi có rule engine |
 
-- `noi_dung` là câu hoàn chỉnh, hiện thẳng lên thông báo. Thời gian trong `noi_dung` đã là giờ Việt Nam; các trường thời gian khác vẫn là UTC.
-- Gợi ý: hiện thông báo nổi (toast) và số cảnh báo trên thanh bên; `alert.resolved` thì bỏ thông báo tương ứng.
-- **Chỉ trình duyệt đang mở WebSocket của phòng** mới nhận thông báo. Chưa có WebSocket theo người dùng, nên quản lý không mở phòng sẽ không thấy.
-- **Chưa có API danh sách cảnh báo** (nhiệm vụ 18): frontend đang gọi `GET /api/storage-rooms/{room_id}/alerts?status=open` lặp lại và nhận 404. Tạm tắt phần gọi này, hoặc gặp 404 thì ẩn khối cảnh báo và **ngừng gọi lại** cho tới khi tải lại trang. Cảnh báo đã có trước khi mở trang vì vậy chưa hiện được; trạng thái `MAT_KET_NOI` của thiết bị vẫn cho biết thiết bị nào mất kết nối.
+| `trang_thai_xu_ly` | Hiển thị gợi ý |
+|---|---|
+| `CHUA_XU_LY` | Chưa xử lý (đỏ) |
+| `DA_LEO_THANG` | Đã báo lên quản lý (cam) |
+| `DA_XU_LY` | Đã xử lý (xám), kèm người, giờ và ghi chú xử lý |
+
+### Danh sách cảnh báo
+
+Thay đường cũ `GET /api/storage-rooms/{room_id}/alerts?status=open` (không tồn tại, đang trả 404) bằng:
+
+```
+GET /api/alerts?ma_phong_kho=1&chi_dang_mo=true
+```
+
+| Tham số | Ý nghĩa |
+|---|---|
+| `chi_dang_mo=true` | Chỉ cảnh báo chưa xử lý xong (`CHUA_XU_LY`, `DA_LEO_THANG`) |
+| `trang_thai` | Một trạng thái cụ thể |
+| `ma_phong_kho`, `ma_thiet_bi`, `ma_canh_bao` | Lọc theo phòng, thiết bị, loại |
+| `ma_nguoi_xu_ly` | Người đã xử lý: chính mình hoặc cấp dưới |
+| `start`, `end` | Theo thời gian phát (UTC, hoặc kèm múi giờ `+07:00`, viết `%2B` khi tự ghép URL) |
+| `limit`, `offset` | 1–200 (mặc định 50), phân trang |
+
+Trả `{"items": [...], "total": 12, "limit": 50, "offset": 0}`, mới trước. Bỏ trống `ma_phong_kho` là mọi phòng trong phạm vi: dùng cho trang "Cảnh báo" chung và số cảnh báo trên thanh bên.
+
+- **Số cảnh báo đang mở:** `GET /api/alerts?chi_dang_mo=true&limit=1`, đọc `total`. Quản lý, chủ doanh nghiệp: thêm huy hiệu riêng `GET /api/alerts?trang_thai=DA_LEO_THANG&limit=1`.
+- Gọi khi mở trang và sau mỗi tin `alert.*`. Với phòng **không** mở WebSocket, hỏi lại định kỳ (ví dụ 60 giây): chưa có WebSocket theo người dùng, nên quản lý, chủ doanh nghiệp không mở phòng sẽ **không** nhận `alert.escalated` ngay.
+
+### Chi tiết cảnh báo
+
+`GET /api/alerts/{id}` trả cảnh báo kèm `lenh_lien_quan` (dạng như nhật kí thao tác, mục 9), mới trước:
+
+- Cảnh báo theo rule: lệnh rule đã gửi tới thiết bị cùng phòng trong lúc cảnh báo còn mở, ví dụ "Rule *Bật quạt khi quá nóng* đã bật Quạt A2".
+- Cảnh báo "Không phản hồi lệnh": lệnh hết thời gian chờ đã gây ra cảnh báo.
+- Cảnh báo mất kết nối: rỗng.
+
+### Leo thang, xử lý
+
+```
+PATCH /api/alerts/{id}
+{"trang_thai_xu_ly": "DA_LEO_THANG", "ghi_chu_xu_ly": "Cần quản lý kiểm tra máy hút ẩm"}   // ghi chú không bắt buộc
+{"trang_thai_xu_ly": "DA_XU_LY", "ghi_chu_xu_ly": "Đã chỉnh máy hút ẩm"}                  // ghi chú bắt buộc
+```
+
+- Mọi vai trò leo thang, xử lý được cảnh báo trong phạm vi; nhân viên vận hành, quản lý kho phải **đang trong ca**. Hiện nút theo `ds_quyen` có `alert:manage`, khóa nút khi `duoc_dieu_khien === false` với dòng "Nhận ca để xử lý cảnh báo". Xem cảnh báo thì không cần ca.
+- Nút "Leo thang" chỉ hiện ở `CHUA_XU_LY`; nút "Xử lý" ở `CHUA_XU_LY` và `DA_LEO_THANG`; `DA_XU_LY` thì không còn nút. Xử lý mở hộp thoại nhập ghi chú (bắt buộc).
+- Thành công trả cảnh báo sau khi đổi; mọi trình duyệt đang mở phòng nhận `alert.escalated` / `alert.resolved`.
+- Cảnh báo chưa xử lý quá 15 phút (`ALERT_ESCALATE_MINUTES` phía backend) **tự leo thang**: nhận `alert.escalated` với `tu_dong: true`.
+
+| Mã | `detail` | Hiển thị gợi ý |
+|---|---|---|
+| 403 | `Check in before handling alerts` | "Nhận ca để xử lý cảnh báo" (gọi lại `/users/me`) |
+| 403 | `Only managers or owners can resolve alerts` | Không xảy ra với quyền hiện tại; ẩn nút nếu `ds_quyen` thiếu `alert:manage` |
+| 404 | `Alert not found` | "Không tìm thấy cảnh báo" |
+| 409 | `Alert is already resolved` / `Alert is already escalated` | Người khác vừa xử lý: tải lại cảnh báo |
+| 422 | Lỗi trường (thiếu ghi chú khi xử lý) | Đánh dấu ô ghi chú |
+
+### Thông báo tức thời
+
+- `alert.created`: hiện thông báo nổi (toast) với `noi_dung`, thêm vào danh sách, tăng số cảnh báo.
+- `alert.escalated`: đổi nhãn; với quản lý, chủ doanh nghiệp hiện thông báo nổi bật ("Cảnh báo đã leo thang: ...").
+- `alert.resolved`: bỏ thông báo tương ứng, giảm số cảnh báo, hiện người và ghi chú xử lý nếu đang mở chi tiết.
+- Cảnh báo chỉ hiện trong ứng dụng; chưa có email, SMS, push.
 
 ---
 
@@ -400,7 +462,34 @@ Sau khi thêm, sửa, ngừng hoặc dùng lại thành công, mọi trình duy�
 
 ---
 
-## 9. Kiểm tra sau khi sửa
+## 9. Màn hình nhật kí (nhiệm vụ 20)
+
+Ba loại nhật kí, mỗi loại một API, cùng kiểu trả `{"items", "total", "limit", "offset"}` (mới trước) và cùng tham số `start`, `end`, `limit`, `offset`:
+
+| Tab | Gọi | Ai thấy gì |
+|---|---|---|
+| Thao tác (lệnh bật/tắt) | `GET /api/audit-logs/operations` | Mọi lệnh trên thiết bị của các phòng trong phạm vi, kể cả của lịch, rule |
+| Cảnh báo | `GET /api/alerts` (mục 7) | Cảnh báo của các phòng trong phạm vi |
+| Chấm công | `GET /api/attendance` (mục 5) | Nhân viên: ca của mình; quản lý, chủ doanh nghiệp: thêm cấp dưới |
+
+Bộ lọc của nhật kí thao tác: `ma_phong_kho`, `ma_thiet_bi`, `ma_nguoi_dung` (người thực hiện: chính mình hoặc cấp dưới, UC07), `tac_nhan` (`NGUOI_DUNG`, `LICH_TRINH`, `RULE`), `ma_thao_tac` (1 Bật, 2 Tắt, 3 Đặt giá trị), `ket_qua` (`THANH_CONG`, `THAT_BAI`, `HET_THOI_GIAN`).
+
+```json
+{"ma_nhat_ki_thao_tac": 5, "thoi_gian_ghi": "2026-12-28T10:27:27+00:00",
+ "ma_thiet_bi": 6, "ten_thiet_bi": "Quạt A2", "ma_phong_kho": 2, "ten_phong_kho": "Phòng mát A2",
+ "tac_nhan": "NGUOI_DUNG", "ten_tac_nhan": "Hoàng Văn Em", "ma_nguoi_dung": 5, "ma_lich_trinh": null, "ma_rule": null,
+ "ma_thao_tac": 2, "ten_thao_tac": "Tắt", "thong_so_goc": "1", "thong_so_moi": "0", "ket_qua_thao_tac": "THANH_CONG"}
+```
+
+- Gợi ý cột: Thời gian (giờ Việt Nam), Thiết bị, Phòng, Người/lịch/rule (`ten_tac_nhan` kèm biểu tượng theo `tac_nhan`), Thao tác, "`thong_so_goc` → `thong_so_moi`", Kết quả (xanh/đỏ/cam).
+- Ô chọn người: lấy từ `GET /api/users` (quản lý, chủ doanh nghiệp); nhân viên chỉ có chính mình nên ẩn ô này.
+- Ô chọn phòng, thiết bị: từ `GET /api/storage-rooms`, `GET /api/storage-rooms/{id}/devices?include_inactive=true` (thiết bị đã ngừng vẫn có nhật kí).
+- Lỗi: 404 khi lọc theo phòng, thiết bị, người ngoài phạm vi; 400 `start must be before end`; 422 khi giá trị lọc sai (ví dụ `tac_nhan` lạ).
+- Lệnh bị chặn (chưa nhận ca, thiết bị mất kết nối...) **không** có trong nhật kí, vì chưa được gửi tới bo mạch.
+
+---
+
+## 10. Kiểm tra sau khi sửa
 
 Chạy backend, đăng nhập `chu.an` (mật khẩu `Kho@12345`), mở dashboard phòng 1, và mở `/docs` ở tab khác (bấm **Authorize**, dán token lấy từ `POST /api/auth/login`):
 
@@ -422,3 +511,10 @@ Chạy backend, đăng nhập `chu.an` (mật khẩu `Kho@12345`), mở dashboar
 | 13 | Bật quạt mà bo mạch không phản hồi | Sau khoảng 5 giây: "Thiết bị không phản hồi", nút gạt **không** đổi; có thông báo cảnh báo "Không phản hồi lệnh" |
 | 14 | Tắt bo mạch (hoặc ngừng gửi `trang-thai`) hơn 5 phút | Có thông báo "Mất kết nối"; gửi lại thì thông báo biến mất |
 | 15 | Console và log backend | Không còn lỗi 404 lặp lại của `/alerts`, không có 401 ngoài lúc token hết hạn |
+| 16 | Mở phòng 1 với `nv.em` | Khối cảnh báo hiện các cảnh báo chưa xử lý từ `GET /api/alerts`, kể cả cảnh báo có trước khi mở trang |
+| 17 | `nv.em` (đang trong ca) bấm "Leo thang" một cảnh báo | Nhãn thành "Đã báo lên quản lý"; tab `ql.cuong` cùng phòng đổi theo |
+| 18 | `nv.em` giao ca | Nút leo thang, xử lý bị khóa, có dòng "Nhận ca để xử lý cảnh báo" |
+| 19 | `ql.cuong` bấm "Xử lý", để trống ghi chú; rồi nhập ghi chú | Báo thiếu ghi chú; sau đó cảnh báo thành "Đã xử lý", có tên người và ghi chú, số cảnh báo giảm |
+| 20 | Hai tab cùng bấm xử lý một cảnh báo | Tab sau nhận 409, tự tải lại và thấy "Đã xử lý" |
+| 21 | Màn hình nhật kí, tab Thao tác, lọc "Rule" | Có dòng "Bật quạt khi quá nóng – Bật Quạt A2" |
+| 22 | `ql.cuong` lọc nhật kí thao tác theo `nv.em` | Chỉ lệnh của `nv.em`; ô chọn người không có tài khoản ngoài phạm vi |

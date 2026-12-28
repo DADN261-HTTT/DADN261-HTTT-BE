@@ -28,6 +28,7 @@ class Configuration(BaseSettings):
     aio_feed_trang_thai: str = "trang-thai"
     aio_feed_canh_bao: str = "canh-bao"
     command_timeout_seconds: float = 30.0
+    alert_escalate_minutes: int = 15
 
     model_config = {"env_file": ".env", "extra": "ignore"}
 

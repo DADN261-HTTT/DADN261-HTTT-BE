@@ -8,8 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import SessionLocal
 from app.event_bus import event_bus
-from app.alert_service import DISCONNECT, create_alert, notify_alerts
-
+from app.alert_service import create_alert,DISCONNECT, escalate_overdue_alerts, notify_alerts
+from app.configuration import config
 
 DISCONNECT_RULE_CODE = "CANH_BAO_MAT_KET_NOI"
 DEFAULT_TIMEOUT_SECONDS = 300
@@ -88,12 +88,30 @@ async def check_disconnected_devices() -> None:
         await event_bus.publish("device.status_changed", payload)
     await notify_alerts(created=alerts_to_publish)
 
+async def check_overdue_alerts() -> None:
+    """UC08-A3: cảnh báo chưa xử lý quá ALERT_ESCALATE_MINUTES phút chuyển DA_LEO_THANG, phát alert.escalated."""
+    if config.alert_escalate_minutes <= 0:
+        return
+    now_utc = datetime.now(UTC).replace(tzinfo=None, microsecond=0)
+    async with SessionLocal() as session, session.begin():
+        escalated = await escalate_overdue_alerts(session, now_utc, config.alert_escalate_minutes)
+    await notify_alerts(escalated=escalated)
+
 class DeviceMonitor:
     def __init__(self) -> None:
         self._scheduler = AsyncIOScheduler(timezone="UTC")
 
     def start(self) -> None:
         if not self._scheduler.running:
+            self._scheduler.add_job(
+                check_overdue_alerts,
+                trigger="interval",
+                seconds=CHECK_INTERVAL_SECONDS,
+                id="check_overdue_alerts",
+                replace_existing=True,
+                max_instances=1,
+            )
+
             self._scheduler.add_job(
                 check_disconnected_devices,
                 trigger="interval",

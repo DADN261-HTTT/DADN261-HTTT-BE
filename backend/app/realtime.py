@@ -68,7 +68,13 @@ realtime_manager = RealtimeManager()
 event_bus.subscribe("telemetry.created", realtime_manager.on_telemetry)
 event_bus.subscribe("device.status_changed", realtime_manager.on_device_status_changed)
 event_bus.subscribe("device.command_executed", realtime_manager.on_command_executed)
-for _event_name in ("device.created", "device.activated", "device.updated", "device.deactivated"):
+for _event_name in (
+    "device.command_executed",
+    "device.state_changed",
+    "alert.created",
+    "alert.resolved",
+    "alert.escalated",
+):
     event_bus.subscribe(_event_name, partial(realtime_manager.on_device_changed, _event_name))
 
 

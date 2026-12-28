@@ -19,6 +19,8 @@ Backend viết bằng **FastAPI** (Python 3.12), đọc và ghi dữ liệu trê
 | 14.3 | Đọc feed `trang-thai` (pin, thời gian hoạt động theo MAC bo mạch); hàm cập nhật trạng thái dùng chung, chỉ cho thiết bị "sống lại" khi tín hiệu đủ mới; `device_monitor` xét cả thiết bị điều khiển | `device_status.py`, `iot_gateway.py`, `telemetry.py`, `device_monitor.py` |
 | 15 | Quản lý người dùng và vai trò: danh sách cấp dưới, tạo tài khoản, sửa, khóa/mở khóa, đặt lại mật khẩu | `users.py` |
 | 17 | Phát hiện mất tín hiệu: dùng lại 17.1 và 14.3 (không thêm bộ quét thứ hai), ngưỡng lấy từ rule trong CSDL, dùng chung cho cảm biến và thiết bị điều khiển (thiết bị điều khiển sống theo `trang-thai` của bo mạch, nhờ MAC bắt buộc); ghi và **thông báo** cảnh báo qua một hàm dùng chung (`alert.created`, `alert.resolved` lên WebSocket) | `alert_service.py`, `device_monitor.py`, `device_status.py` |
+| 18 | Quản lý và xử lý cảnh báo: danh sách (lọc theo trạng thái, phòng, thiết bị, loại, người xử lý, thời gian), chi tiết kèm lệnh liên quan (UC08-A2), leo thang, xử lý (bắt buộc ghi chú, phải đang trong ca), **tự leo thang** sau `ALERT_ESCALATE_MINUTES` phút (UC08-A3); nội dung cảnh báo dựng lại từ mẫu, mọi sự kiện `alert.*` cùng dạng JSON với API | `alerts.py`, `alert_service.py`, `device_monitor.py` |
+| 20 | Tra cứu nhật kí: nhật kí thao tác (lọc theo phòng, thiết bị, người thực hiện, tác nhân, loại thao tác, kết quả, thời gian); nhật kí cảnh báo là `GET /api/alerts`; nhật kí chấm công là `GET /api/attendance`. **Bổ sung:** theo dõi đủ ba loại nhật kí đang lưu trong CSDL | `audit_logs.py`, `alerts.py`, `attendance.py` |
 | 17.1 | Tự chuyển thiết bị sang `MAT_KET_NOI` và tạo cảnh báo khi quá ngưỡng không gửi dữ liệu; tự đóng cảnh báo khi thiết bị gửi lại | `device_monitor.py`, `telemetry.py`, migration V5, V6 |
 | 19 | API danh sách phòng, dashboard phòng 24 giờ, danh sách thiết bị, chi tiết thiết bị, lịch sử bản ghi có lọc thời gian | `storage_rooms.py`, `devices.py` |
 | 22 | Chấm công: nhận ca, giao ca (xác thực lại mật khẩu), tối đa một ca mở, lịch sử ca của mình và cấp dưới; ca đang mở mở khóa chức năng điều khiển cho nhân viên vận hành, quản lý kho | `attendance.py`, `auth.py` |
@@ -30,9 +32,7 @@ Chưa có:
 
 - Rule engine: đánh giá ngưỡng, cảnh báo loại 1, 2, 5, thiết bị tự phản ứng (nhiệm vụ 11).
 - Lịch tự động (nhiệm vụ 16).
-- API xem và xử lý cảnh báo (nhiệm vụ 18).
-- Tra cứu nhật kí (nhiệm vụ 20, **bổ sung**: theo dõi mọi loại nhật kí đang lưu trong CSDL: chấm công (đã có `GET /api/attendance`), thao tác (`NhatKiThaoTac`), cảnh báo (`NhatKiCanhBao`), lọc theo phạm vi, người, thời gian).
-- WebSocket theo người dùng (để đẩy tin nhắn và cảnh báo tới người không mở phòng).
+- WebSocket theo người dùng (để đẩy tin nhắn và cảnh báo, kể cả `alert.escalated`, tới quản lý và chủ doanh nghiệp không mở phòng; phần còn thiếu của UC08-A3).
 - Báo cáo.
 
 Xem thêm mục "Hạn chế hiện tại" và "Việc tiếp theo". Hướng dẫn riêng cho người làm firmware: `Firmware-guideline.md`; cho người làm frontend: `Frontend-guideline.md` (cả hai ở gốc repo).
@@ -53,7 +53,9 @@ backend/
 │   ├── device_management.py # loại thiết bị, đăng ký, cập nhật, ngừng sử dụng, dùng lại thiết bị
 │   ├── device_control.py  # API gửi lệnh điều khiển (kiểm tra phạm vi, ca làm việc)
 │   ├── command_service.py # đường gửi lệnh duy nhất cho người dùng, lịch, rule; ghi nhật kí thao tác
-│   ├── alert_service.py   # ghi cảnh báo, sinh nội dung từ mẫu, phát alert.created / alert.resolved
+│   ├── alert_service.py   # ghi, đọc, đóng, leo thang cảnh báo; sinh nội dung từ mẫu; phát alert.*
+│   ├── alerts.py          # API cảnh báo: danh sách (nhật kí cảnh báo), chi tiết, leo thang, xử lý
+│   ├── audit_logs.py      # API nhật kí thao tác
 │   ├── attendance.py      # chấm công: nhận ca, giao ca, lịch sử ca
 │   ├── users.py           # vai trò, người dùng cấp dưới, tạo/sửa/khóa tài khoản, đặt lại mật khẩu
 │   ├── warehouses.py      # nhà kho: danh sách, chi tiết, tạo, sửa, xóa
@@ -62,7 +64,7 @@ backend/
 │   ├── telemetry.py       # lưu dữ liệu cảm biến, chống trùng, phát sự kiện
 │   ├── device_status.py   # cập nhật trạng thái thiết bị dùng chung; xử lý tin feed trang-thai
 │   ├── iot_gateway.py     # kết nối Adafruit IO: MQTT tức thời + REST đọc bù, tạo feed, nghe feed theo sự kiện, gửi lệnh, đọc phan-hoi
-│   ├── device_monitor.py  # tác vụ định kỳ 60 giây: phát hiện thiết bị mất kết nối (nhiệm vụ 17, 17.1)
+│   ├── device_monitor.py  # tác vụ định kỳ 60 giây: phát hiện thiết bị mất kết nối (17, 17.1), tự leo thang cảnh báo (18)
 │   ├── realtime.py        # WebSocket đẩy dữ liệu mới lên dashboard theo từng phòng
 │   └── create_owner.py    # dòng lệnh tạo tài khoản chủ doanh nghiệp đầu tiên
 ├── dev_server.py          # chạy backend trên Windows/khi debug (xem mục "Chạy trên Windows")
@@ -91,11 +93,15 @@ QUẢN LÝ THIẾT BỊ (chủ doanh nghiệp)
   bo mạch ─► feed phan-hoi ─► iot_gateway ─► trả kết quả cho command_service ─► NhatKiThaoTac ─► event_bus ("device.command_executed")
                                      └─► BangGhiDuLieu (giá trị 1/0 đã xác nhận) ─► event_bus ("device.state_changed")
 
-KIỂM TRA MẤT KẾT NỐI (mỗi 60 giây)
+KIỂM TRA MẤT KẾT NỐI, TỰ LEO THANG (mỗi 60 giây)
   device_monitor ─► ThietBiIot (MAT_KET_NOI) + alert_service ─► NhatKiCanhBao (loại 3) ─► event_bus ("device.status_changed", "alert.created")
+                 └─► alert_service: CHUA_XU_LY quá ALERT_ESCALATE_MINUTES ─► DA_LEO_THANG ─► event_bus ("alert.escalated")
+
+XỬ LÝ CẢNH BÁO (người dùng)
+  Trình duyệt ─REST─► alerts (phạm vi, quyền, ca làm việc) ─► NhatKiCanhBao ─► event_bus ("alert.escalated", "alert.resolved") ─► realtime
 
 ĐỌC (khi người dùng mở màn hình)
-  Trình duyệt ─REST (Bearer token)─► storage_rooms / devices / device_management / users / warehouses / messages ─► MySQL
+  Trình duyệt ─REST (Bearer token)─► storage_rooms / devices / device_management / users / warehouses / messages / alerts / audit_logs / attendance ─► MySQL
 ```
 
 CSDL là nguồn dữ liệu chuẩn: REST trả "toàn bộ đến hiện tại", WebSocket bổ sung "phần mới từ giờ trở đi". WebSocket không ghi gì vào CSDL.
@@ -189,6 +195,7 @@ Chọn Python của `backend\venv` (`Ctrl+Shift+P` → **Python: Select Interpre
 | `AIO_FEED_TRANG_THAI` | `trang-thai` | Feed trạng thái bo mạch (nhiệm vụ 14.3) |
 | `AIO_FEED_LIMIT` | `10` | Số feed tối đa của tài khoản Adafruit IO (gói Free: 10); dùng khi tự tạo feed |
 | `COMMAND_TIMEOUT_SECONDS` | `5` | Thời gian chờ bo mạch xác nhận lệnh trên `phan-hoi` (UC08-E2). Firmware hứa trả lời trong 2 giây |
+| `ALERT_ESCALATE_MINUTES` | `15` | Cảnh báo `CHUA_XU_LY` quá số phút này tự chuyển `DA_LEO_THANG` (UC08-A3); `0` là tắt. Khi kiểm thử có thể đặt `1` |
 
 Ngưỡng thời gian mất kết nối không nằm trong `.env`, mà lấy từ CSDL (rule `CANH_BAO_MAT_KET_NOI`, xem mục "Trạng thái thiết bị và cảnh báo mất kết nối").
 
@@ -202,13 +209,13 @@ Ngưỡng thời gian mất kết nối không nằm trong `.env`, mà lấy t�
   - `SessionLocal` tạo phiên. Endpoint dùng `get_session()` qua `Depends`; tác vụ nền (không có request) tự mở phiên bằng `SessionLocal()`.
 - **`auth_security.py`**: `hash_password()`, `verify_password()` (bcrypt; chuỗi băm hỏng hoặc mật khẩu quá 72 byte trả `False`), `create_access_token()`, `decode_user_id()` (token sai chữ ký, hết hạn, thiếu trường trả `None`).
 - **`auth.py`**:
-  - Hằng số vai trò `OWNER = 1` (chủ doanh nghiệp), `MANAGER = 2` (quản lý kho), `OPERATOR = 3` (nhân viên vận hành); `ROLE_PERMISSIONS`: danh sách quyền của từng vai trò, vai trò cao gồm mọi quyền của vai trò thấp.
+  - Hằng số vai trò `OWNER = 1` (chủ doanh nghiệp), `MANAGER = 2` (quản lý kho), `OPERATOR = 3` (nhân viên vận hành); `ROLE_PERMISSIONS`: danh sách quyền của từng vai trò, vai trò cao gồm mọi quyền của vai trò thấp. `alerts.py` kiểm tra quyền `alert:manage` khi xử lý cảnh báo.
   - Endpoint `POST /api/auth/login`.
   - `resolve_user_id(token, dev_user_id)`: mã người dùng từ JWT; `X-User-Id` / `?user_id=` chỉ được nhận khi `AUTH_VIA_HEADER=true`.
   - `load_user(session, user_id)`: đọc vai trò từ CSDL; 401 nếu không tồn tại, 403 nếu bị khóa. Dùng chung cho REST và WebSocket.
   - `get_current_user()`: dependency cho REST, đọc header `Authorization: Bearer`.
   - `get_room_ids()`: các phòng kho người dùng được truy cập. Chủ doanh nghiệp thấy mọi phòng trong kho mình sở hữu; quản lý kho thấy các phòng mình phụ trách (`PhongKho.ma_nguoi_quan_ly`); nhân viên thấy các phòng được phân công (`NhanVienLamViec`).
-  - `has_open_shift()`, `can_control_devices()`: người có chấm công (nhân viên vận hành, quản lý kho) chỉ điều khiển được khi có ca đang mở; chủ doanh nghiệp không chấm công nên luôn được. Dùng ở `device_control` và `/users/me`.
+  - `has_open_shift()`, `can_control_devices()`: người có chấm công (nhân viên vận hành, quản lý kho) chỉ điều khiển thiết bị và xử lý cảnh báo được khi có ca đang mở; chủ doanh nghiệp không chấm công nên luôn được. Dùng ở `device_control`, `alerts` và `/users/me`.
   - Endpoint `GET /api/users/me` (kèm `duoc_dieu_khien`).
 - **`storage_rooms.py`**:
   - Endpoint danh sách phòng và dashboard phòng (nhiệm vụ 19).
@@ -222,7 +229,13 @@ Ngưỡng thời gian mất kết nối không nằm trong `.env`, mà lấy t�
 - **`device_control.py`**: endpoint `POST /api/devices/{device_id}/commands`. Kiểm tra phạm vi (`get_device`), kiểm tra ca làm việc (nhân viên vận hành, quản lý kho), rồi gọi `command_service`.
 - **`command_service.py`**: `execute_command(session, device_id, value, user_id= | schedule_id= | rule_id=)`, đúng một tác nhân. Kiểm tra thiết bị (cảm biến 422, không `HOAT_DONG` 409), gửi qua `iot_gateway.send_command()`, ghi `NhatKiThaoTac` **chỉ khi lệnh đã được gửi**, tạo cảnh báo loại 4 khi hết thời gian chờ, phát `device.command_executed`. Lỗi trả về dạng `CommandError(status_code, detail)`. Lịch (16) và rule (11) gọi cùng hàm này.
 - **`attendance.py`**: endpoint chấm công (mục "Chấm công"). `_check_password()` xác thực lại mật khẩu; lỗi trigger "chưa được phân công" (MySQL 1644) đổi thành 403.
-- **`alert_service.py`**: `create_alert()` ghi `NhatKiCanhBao` (không tạo trùng cảnh báo cùng loại đang mở), sinh `noi_dung` từ mẫu `PhanLoaiCanhBao.thong_tin_mo_ta`; `close_system_alerts()` đóng cảnh báo không có rule; `notify_alerts()` phát `alert.created` / `alert.resolved` **sau khi commit**.
+- **`alert_service.py`** (dùng chung cho 11, 17, 18):
+  - `ALERT_SELECT`, `alert_json()`, `load_alerts()`: đọc cảnh báo kèm tên thiết bị, phòng, rule, người xử lý; dựng `noi_dung` từ mẫu `PhanLoaiCanhBao.thong_tin_mo_ta` (CSDL không lưu nội dung). Loại 4 lấy tên thao tác từ lệnh `HET_THOI_GIAN` gần nhất của thiết bị, nên phải ghi nhật kí lệnh **trước** khi tạo cảnh báo.
+  - `create_alert()`: ghi `NhatKiCanhBao` (không tạo trùng cảnh báo cùng loại, cùng rule đang mở).
+  - `close_system_alerts()`: đóng cảnh báo không có rule; `escalate_overdue_alerts()`: tự leo thang (UC08-A3).
+  - `notify_alerts(created=, resolved=, escalated=)`: phát `alert.created`, `alert.resolved`, `alert.escalated` **sau khi commit**.
+- **`alerts.py`**: endpoint cảnh báo (mục "Cảnh báo"). `_get_alert_in_scope()` trả 404 cho cảnh báo ngoài phạm vi; leo thang, xử lý khóa dòng (`FOR UPDATE`) để hai người bấm cùng lúc không ghi đè nhau.
+- **`audit_logs.py`**: endpoint nhật kí thao tác (mục "Nhật kí"). `OPERATION_SELECT`, `operation_json()` dùng chung với chi tiết cảnh báo; `check_room_and_device()`, `check_user_in_scope()` kiểm tra bộ lọc phòng, thiết bị, người (ngoài phạm vi 404); `to_utc()` đổi thời gian lọc về UTC.
 - **`device_management.py`**: endpoint quản lý thiết bị (mục "Quản lý thiết bị"). Gọi `iot_gateway.ensure_feed()` trước khi ghi CSDL.
   - `normalize_mac()`: đưa MAC về dạng `AA:BB:CC:DD:EE:FF` để nhiệm vụ 14.3 so khớp với feed `trang-thai`.
   - `initial_status()`: trạng thái khi đăng ký hoặc dùng lại thiết bị (luôn `MAT_KET_NOI` cho tới tín hiệu đầu tiên).
@@ -251,12 +264,12 @@ Ngưỡng thời gian mất kết nối không nằm trong `.env`, mà lấy t�
   - `on_device_enabled()` / `on_device_disabled()`: nghe `device.created`, `device.activated`, `device.deactivated` để đăng ký hoặc hủy topic MQTT khi đang chạy.
   - `send_command(feed_key, value, timeout)`: publish lệnh (QoS 1) rồi chờ phản hồi khớp **cả feed lẫn giá trị**; mỗi feed một lệnh chờ (`CommandBusy`); chưa kết nối thì `GatewayUnavailable`; quá hạn thì `TimeoutError`.
   - `_on_feedback()`: xử lý tin `phan-hoi` `feed|giá trị|kết quả`, trả kết quả cho lệnh đang chờ và cập nhật giá trị điều khiển.
-- **`device_monitor.py`**: tác vụ định kỳ dùng APScheduler (mục "Trạng thái thiết bị và cảnh báo mất kết nối"). `device_monitor.start()` và `stop()` là hàm thường, gọi không có `await`. `get_timeout_seconds()` đọc ngưỡng mất kết nối (chưa thiết lập thì dùng `DEFAULT_TIMEOUT_SECONDS = 300`), dùng chung với `device_status`. Tạo cảnh báo qua `alert_service`.
+- **`device_monitor.py`**: tác vụ định kỳ dùng APScheduler (mục "Trạng thái thiết bị và cảnh báo mất kết nối"), hai việc cùng chu kỳ 60 giây: `check_disconnected_devices()` và `check_overdue_alerts()` (tự leo thang, nhiệm vụ 18). `device_monitor.start()` và `stop()` là hàm thường, gọi không có `await`. `get_timeout_seconds()` đọc ngưỡng mất kết nối (chưa thiết lập thì dùng `DEFAULT_TIMEOUT_SECONDS = 300`), dùng chung với `device_status`. Tạo cảnh báo qua `alert_service`.
 - **`realtime.py`**: WebSocket theo từng phòng (mục "Dữ liệu thời gian thực"), xác thực bằng `?token=`. Danh sách thiết bị lưu theo phòng (`_room_devices`), cập nhật theo sự kiện `device.*`. Các sự kiện có `ma_phong_kho` (`device.status_changed`, `device.state_changed`, `device.command_executed`, `alert.*`) gửi tới phòng đó.
 - **`create_owner.py`**: dòng lệnh tạo tài khoản chủ doanh nghiệp (mục "Tạo tài khoản chủ doanh nghiệp đầu tiên").
 - **`main.py`**:
   - Tạo `app`, bật CORS.
-  - Gắn router của `auth`, `storage_rooms`, `devices`, `device_management`, `device_control`, `attendance`, `users`, `warehouses`, `messages`, `realtime`. Router `auth` phải gắn **trước** `users`, nếu không `GET /api/users/me` bị `GET /api/users/{target_id}` bắt trước và trả 422.
+  - Gắn router của `auth`, `storage_rooms`, `devices`, `device_management`, `device_control`, `attendance`, `alerts`, `audit_logs`, `users`, `warehouses`, `messages`, `realtime`. Router `auth` phải gắn **trước** `users`, nếu không `GET /api/users/me` bị `GET /api/users/{target_id}` bắt trước và trả 422.
   - Gọi `iot_gateway` và `device_monitor` `start()`/`stop()` trong `lifespan`.
   - Khai báo `/api/health`.
 
@@ -277,7 +290,11 @@ Mọi endpoint REST (trừ `/api/health` và `/api/auth/login`) cần header **`
 | `POST /api/devices/{device_id}/commands` | Bật/tắt quạt, máy nén; chờ bo mạch xác nhận (mục "Điều khiển thiết bị") |
 | `POST /api/attendance/check-in` | Nhận ca, nhập lại mật khẩu (mục "Chấm công") |
 | `POST /api/attendance/check-out` | Giao ca đang mở, nhập lại mật khẩu |
-| `GET /api/attendance` | Lịch sử ca của mình và cấp dưới, lọc theo người, ca đang mở, thời gian |
+| `GET /api/attendance` | Lịch sử ca của mình và cấp dưới, lọc theo người, ca đang mở, thời gian (nhật kí chấm công) |
+| `GET /api/alerts` | Danh sách cảnh báo trong phạm vi (nhật kí cảnh báo), có lọc và phân trang (mục "Cảnh báo") |
+| `GET /api/alerts/{alert_id}` | Chi tiết cảnh báo kèm lệnh liên quan |
+| `PATCH /api/alerts/{alert_id}` | Leo thang hoặc xử lý cảnh báo (phải đang trong ca) |
+| `GET /api/audit-logs/operations` | Nhật kí thao tác (lệnh điều khiển) trong phạm vi, có lọc và phân trang (mục "Nhật kí") |
 | `GET /api/storage-rooms/{room_id}` | Chi tiết phòng kho kèm người quản lý |
 | `POST /api/storage-rooms` | Tạo phòng kho trong nhà kho mình sở hữu (chủ doanh nghiệp) |
 | `PUT /api/storage-rooms/{room_id}` | Sửa phòng kho (chủ doanh nghiệp; quản lý kho sửa phòng mình phụ trách, không đổi người quản lý) |
@@ -333,16 +350,18 @@ Mọi endpoint REST (trừ `/api/health` và `/api/auth/login`) cần header **`
 
 | Vai trò | Quyền |
 |---|---|
-| Nhân viên vận hành (3) | `room:read`, `device:control`, `message:send` |
-| Quản lý kho (2) | Thêm `alert:manage`, `rule:manage`, `schedule:manage` |
+| Nhân viên vận hành (3) | `room:read`, `device:control`, `message:send`, `alert:manage` |
+| Quản lý kho (2) | Thêm `rule:manage`, `schedule:manage` |
 | Chủ doanh nghiệp (1) | Thêm `user:manage`, `warehouse:manage`, `device:manage` |
 
 `GET /api/users/me`:
 
 ```json
 {"ma_nguoi_dung": 5, "ten_nguoi_dung": "Hoàng Văn Em", "thong_tin_dang_nhap": "nv.em", "ma_vai_tro": 3,
- "ds_quyen": ["room:read", "device:control", "message:send"], "ds_ma_phong_kho": [1, 2], "duoc_dieu_khien": false}
+ "ds_quyen": ["room:read", "device:control", "message:send", "alert:manage"], "ds_ma_phong_kho": [1, 2], "duoc_dieu_khien": false}
 ```
+
+`duoc_dieu_khien` cũng cho biết người dùng có leo thang, xử lý cảnh báo được không (cùng điều kiện ca làm việc).
 
 ### `GET /api/storage-rooms`
 
@@ -562,7 +581,7 @@ Mỗi tin nhắn trả về có dạng:
 - `PATCH .../receive`: chỉ người nhận; điền `thoi_gian_nhan` ở lần đầu, gọi lại không đổi gì.
 - `PATCH .../confirm`: chỉ người nhận; đặt `tinh_trang_xac_nhan = 1`, trigger V2 tự điền `thoi_gian_nhan` nếu còn trống. Lần xác nhận đầu tiên phát sự kiện `message.confirmed` để báo cho người gửi.
 - Người gửi xem tin mình đã gửi được xác nhận chưa bằng `GET /api/messages?box=sent` (trường `tinh_trang_xac_nhan`).
-- Xác nhận tin nhắn **không** đóng cảnh báo đính kèm. Việc xử lý cảnh báo (người xử lý, ghi chú) ghi ở `NhatKiCanhBao`, thuộc API cảnh báo (chưa có).
+- Xác nhận tin nhắn **không** đóng cảnh báo đính kèm. Việc xử lý cảnh báo (người xử lý, ghi chú) ghi ở `NhatKiCanhBao`, qua `PATCH /api/alerts/{alert_id}`.
 
 ## Điều khiển thiết bị (nhiệm vụ 10)
 
@@ -626,6 +645,82 @@ Mỗi ca có dạng:
 - Nhận ca, giao ca phát `attendance.checked_in`, `attendance.checked_out` lên EventBus (chưa đẩy lên trình duyệt). Frontend gọi lại `GET /api/users/me` sau khi nhận hoặc giao ca để cập nhật `duoc_dieu_khien`.
 - Giờ lưu UTC như mọi bảng khác.
 
+## Cảnh báo (nhiệm vụ 18)
+
+| Thao tác | Ai | Ghi chú |
+|---|---|---|
+| Xem danh sách, chi tiết | Mọi vai trò, cảnh báo của các phòng trong phạm vi | Không cần đang trong ca |
+| Leo thang (`DA_LEO_THANG`) | Mọi vai trò | Nhân viên vận hành, quản lý kho phải **đang trong ca** |
+| Xử lý (`DA_XU_LY`) | Người có quyền `alert:manage` (hiện là mọi vai trò) | Phải đang trong ca (trừ chủ doanh nghiệp); **bắt buộc** `ghi_chu_xu_ly` |
+
+Mỗi cảnh báo có dạng (cùng dạng ở REST và mọi sự kiện `alert.*`):
+
+```json
+{"ma_nhat_ki_canh_bao": 5, "ma_canh_bao": 1, "ten_phan_loai_canh_bao": "Vượt ngưỡng trên",
+ "noi_dung": "Độ ẩm A1 đo được 97%, cao hơn ngưỡng trên 95%",
+ "ma_thiet_bi": 2, "ten_thiet_bi": "Độ ẩm A1", "ma_phong_kho": 1, "ten_phong_kho": "Phòng cấp đông A1",
+ "ma_rule": 3, "ten_rule": "Độ ẩm bảo quản", "gia_tri_canh_bao": 97.0, "don_vi_do": "%",
+ "thoi_gian_phat": "2026-12-28T11:57:27+00:00", "trang_thai_xu_ly": "CHUA_XU_LY",
+ "ma_nguoi_xu_ly": null, "ten_nguoi_xu_ly": null, "thoi_gian_xu_ly": null, "ghi_chu_xu_ly": null}
+```
+
+- `noi_dung` dựng lại từ mẫu `PhanLoaiCanhBao.thong_tin_mo_ta` mỗi lần đọc; thời gian trong câu là giờ Việt Nam.
+- `GET /api/alerts`: tham số `trang_thai`, `chi_dang_mo=true` (chưa `DA_XU_LY`), `ma_phong_kho`, `ma_thiet_bi`, `ma_canh_bao` (1–5), `ma_nguoi_xu_ly` (chính mình hoặc cấp dưới), `start`, `end` (theo `thoi_gian_phat`), `limit` (1–200, mặc định 50), `offset`. Trả `{"items", "total", "limit", "offset"}`, mới trước. Phòng, thiết bị, người ngoài phạm vi trả 404.
+- `GET /api/alerts/{alert_id}` thêm `lenh_lien_quan` (dạng như nhật kí thao tác), mới trước (UC08-A2):
+  - Cảnh báo theo rule: lệnh do **các rule gắn cùng thiết bị phát cảnh báo** (`ThietLapRule`) gửi tới thiết bị cùng phòng, từ 1 phút trước lúc phát đến lúc xử lý (tối đa 20). Ví dụ cảnh báo 2 (rule 2, Nhiệt độ A2) kèm lệnh bật Quạt A2 của rule 5.
+  - Cảnh báo loại 4: lệnh `HET_THOI_GIAN` đã gây ra cảnh báo.
+  - Cảnh báo loại 3: rỗng.
+- `PATCH /api/alerts/{alert_id}`: `{"trang_thai_xu_ly": "DA_LEO_THANG" | "DA_XU_LY", "ghi_chu_xu_ly": "..."}`.
+  - Trạng thái chỉ đi tới: `CHUA_XU_LY → DA_LEO_THANG → DA_XU_LY`, hoặc thẳng `DA_XU_LY`.
+  - Người xử lý (`ma_nguoi_dung`) chỉ ghi khi chuyển `DA_XU_LY`, cùng `thoi_gian_xu_ly`; leo thang không ghi người (trigger V2 tự đóng cảnh báo khi gán người).
+  - Thành công trả cảnh báo sau khi đổi, phát `alert.escalated` hoặc `alert.resolved` (`tu_dong: false`).
+  - Cảnh báo hệ thống (loại 3, 4) cũng xử lý tay được; khi thiết bị gửi lại tín hiệu, cảnh báo còn mở vẫn tự đóng như trước.
+
+| Trường hợp | Mã |
+|---|---|
+| Cảnh báo không tồn tại hoặc ngoài phạm vi | 404 `Alert not found` |
+| Không có quyền `alert:manage` khi xử lý | 403 `Only managers or owners can resolve alerts` |
+| Nhân viên vận hành, quản lý kho chưa nhận ca | 403 `Check in before handling alerts` |
+| Đã xử lý | 409 `Alert is already resolved` |
+| Leo thang cảnh báo đã leo thang | 409 `Alert is already escalated` |
+| Xử lý thiếu ghi chú (hoặc chỉ có khoảng trắng), trạng thái khác hai giá trị trên, trường lạ | 422 |
+
+**Tự leo thang (UC08-A3):** mỗi 60 giây, `device_monitor` chuyển mọi cảnh báo `CHUA_XU_LY` có `thoi_gian_phat` cũ hơn `ALERT_ESCALATE_MINUTES` phút (mặc định 15) sang `DA_LEO_THANG`, rồi phát `alert.escalated` với `tu_dong: true`. Không đổi ghi chú, không ghi người. Thông báo hiện chỉ đi qua WebSocket của phòng (mục "Hạn chế hiện tại").
+
+## Nhật kí (nhiệm vụ 20)
+
+| Nhật kí | Bảng | API | Phạm vi |
+|---|---|---|---|
+| Chấm công | `NhatKiChamCong` | `GET /api/attendance` (mục "Chấm công") | Chính mình và cấp dưới |
+| Thao tác (lệnh điều khiển) | `NhatKiThaoTac` | `GET /api/audit-logs/operations` | Thiết bị thuộc các phòng trong phạm vi |
+| Cảnh báo | `NhatKiCanhBao` | `GET /api/alerts` (mục "Cảnh báo") | Thiết bị thuộc các phòng trong phạm vi |
+
+`GET /api/audit-logs/operations`:
+
+| Tham số | Ý nghĩa |
+|---|---|
+| `ma_phong_kho`, `ma_thiet_bi` | Lọc theo khu vực, thiết bị; ngoài phạm vi 404 |
+| `ma_nguoi_dung` | Người thực hiện (UC07): chính mình hoặc cấp dưới, người khác 404 |
+| `tac_nhan` | `NGUOI_DUNG`, `LICH_TRINH` hoặc `RULE` |
+| `ma_thao_tac` | 1 Bật, 2 Tắt, 3 Đặt giá trị (`PhanLoaiThaoTac`) |
+| `ket_qua` | `THANH_CONG`, `THAT_BAI`, `HET_THOI_GIAN` |
+| `start`, `end` | Theo `thoi_gian_ghi`, gồm cả hai mốc; `start` sau `end` thì 400 |
+| `limit`, `offset` | 1–200 (mặc định 50), phân trang |
+
+```json
+{"items": [{"ma_nhat_ki_thao_tac": 5, "thoi_gian_ghi": "2026-12-28T10:27:27+00:00",
+            "ma_thiet_bi": 6, "ten_thiet_bi": "Quạt A2", "ma_phong_kho": 2, "ten_phong_kho": "Phòng mát A2",
+            "tac_nhan": "NGUOI_DUNG", "ten_tac_nhan": "Hoàng Văn Em",
+            "ma_nguoi_dung": 5, "ma_lich_trinh": null, "ma_rule": null,
+            "ma_thao_tac": 2, "ten_thao_tac": "Tắt", "thong_so_goc": "1", "thong_so_moi": "0",
+            "ket_qua_thao_tac": "THANH_CONG"}],
+ "total": 5, "limit": 50, "offset": 0}
+```
+
+- Mới trước. `ten_tac_nhan` là tên người dùng, lịch trình hoặc rule tùy `tac_nhan`.
+- Nhật kí thao tác chỉ có lệnh **thật sự gửi tới bo mạch** (mục "Điều khiển thiết bị"); lệnh bị chặn không có ở đây.
+- Phạm vi theo phòng: nhân viên thấy mọi lệnh trên thiết bị ở phòng được phân công, kể cả lệnh của quản lý, lịch và rule. Nhật kí đi theo phòng **hiện tại** của thiết bị.
+
 ## Trạng thái thiết bị và cảnh báo mất kết nối
 
 `device_monitor.py` chạy mỗi **60 giây**:
@@ -688,14 +783,15 @@ FROM NhatKiCanhBao WHERE ma_canh_bao = 3 ORDER BY thoi_gian_phat DESC LIMIT 5;
 | `device.created`, `device.updated`, `device.deactivated`, `device.activated` | `device_management.py` | `ma_thiet_bi`, `feed_key`, `ma_phong_kho`, `la_cam_bien`, `trang_thai_hoat_dong` (`device.updated` thêm `ma_phong_kho_cu`) | Có, qua WebSocket của phòng (cả phòng cũ khi chuyển phòng); `iot_gateway` cũng nghe |
 | `device.command_executed` | `command_service.py` | `ma_thiet_bi`, `ma_phong_kho`, `gia_tri`, `ket_qua`, `ma_nguoi_dung`, `ma_lich_trinh`, `ma_rule` (đúng một khác `null`) | Có, qua WebSocket phòng |
 | `device.state_changed` | `device_status.py` | `ma_thiet_bi`, `ma_phong_kho`, `gia_tri_dieu_khien`, `thoi_gian_cap_nhat` | Có, qua WebSocket phòng |
-| `alert.created` | `alert_service.py` (gọi từ `device_monitor`, `command_service`; sau này rule engine) | `ma_nhat_ki_canh_bao`, `ma_canh_bao`, `ten_phan_loai_canh_bao`, `ma_thiet_bi`, `ten_thiet_bi`, `ma_phong_kho`, `ma_rule`, `gia_tri_canh_bao`, `trang_thai_xu_ly`, `noi_dung`, `thoi_gian_phat` | Có, qua WebSocket phòng |
-| `alert.resolved` | `alert_service.py` (gọi từ `device_status`) | `ma_nhat_ki_canh_bao`, `ma_canh_bao`, `ma_thiet_bi`, `ma_phong_kho`, `trang_thai_xu_ly`, `thoi_gian_xu_ly`, `ghi_chu_xu_ly` | Có, qua WebSocket phòng |
+| `alert.created` | `alert_service.py` (gọi từ `device_monitor`, `command_service`; sau này rule engine) | Cảnh báo (dạng như `GET /api/alerts`, mục "Cảnh báo") | Có, qua WebSocket phòng |
+| `alert.resolved` | `alert_service.py` (gọi từ `device_status`; `alerts.py` khi xử lý tay) | Cảnh báo, thêm `tu_dong` (`true`: hệ thống tự đóng) | Có, qua WebSocket phòng |
+| `alert.escalated` | `alert_service.py` (gọi từ `device_monitor` khi tự leo thang; `alerts.py` khi leo thang tay) | Cảnh báo, thêm `tu_dong` | Có, qua WebSocket phòng |
 
 `message.created` và `message.confirmed` đã được phát sẵn, chờ WebSocket theo người dùng. `alert.*` hiện chỉ tới người đang mở phòng; khi có WebSocket theo người dùng, nên gửi thêm tới quản lý và chủ doanh nghiệp của phòng.
 
 ## Hướng dẫn cho frontend
 
-Chi tiết các thay đổi frontend cần làm theo nhiệm vụ 6, 10, 14, 17 (đăng nhập, điều khiển, sự kiện WebSocket mới, thông báo cảnh báo, màn hình quản lý thiết bị): `Frontend-guideline.md`.
+Chi tiết các thay đổi frontend cần làm theo nhiệm vụ 6, 10, 14, 17, 18, 20, 22 (đăng nhập, điều khiển, chấm công, sự kiện WebSocket mới, cảnh báo, nhật kí, màn hình quản lý thiết bị): `Frontend-guideline.md`.
 
 Repo `fresh-food-storage-frontend` đã nối các API phòng, thiết bị và WebSocket. Cấu hình phía frontend (file `.env.local`, không commit):
 
@@ -719,7 +815,8 @@ Luồng màn hình và endpoint tương ứng:
 | Dashboard phòng | `GET /api/storage-rooms/{room_id}/readings` (biểu đồ, giá trị hiện tại, ngưỡng) + `GET /api/storage-rooms/{room_id}/devices` (trạng thái) + WebSocket phòng (dữ liệu mới, trạng thái, thay đổi danh sách thiết bị) |
 | Chi tiết thiết bị | `GET /api/devices/{device_id}`; với cảm biến thêm `GET /api/devices/{device_id}/readings` (lọc thời gian) |
 | Điều khiển (trong chi tiết thiết bị điều khiển) | `POST /api/devices/{device_id}/commands`; trạng thái nút gạt từ `gia_tri_dieu_khien` và `device.state_changed`; khóa nút theo `duoc_dieu_khien` của `/users/me` |
-| Cảnh báo của phòng | Thông báo tức thời qua WebSocket (`alert.created`, `alert.resolved`). Danh sách cảnh báo `GET /api/storage-rooms/{room_id}/alerts` **chưa có** (nhiệm vụ 18), hiện trả 404 |
+| Cảnh báo của phòng | `GET /api/alerts?ma_phong_kho=&chi_dang_mo=true`; thông báo tức thời qua WebSocket (`alert.created`, `alert.escalated`, `alert.resolved`); chi tiết `GET /api/alerts/{id}`; leo thang, xử lý `PATCH /api/alerts/{id}`. Đường cũ `/storage-rooms/{room_id}/alerts` **không có** |
+| Nhật kí (thao tác, cảnh báo, chấm công) | `GET /api/audit-logs/operations`, `GET /api/alerts`, `GET /api/attendance` |
 | Quản lý nhân sự (chưa có màn hình) | `GET /api/roles`, `GET/POST /api/users`, `PUT/DELETE /api/users/{id}`, `PATCH /api/users/{id}/unlock` |
 | Quản lý nhà kho, phòng kho (chưa có màn hình) | `GET/POST /api/warehouses`, `GET/PUT/DELETE /api/warehouses/{id}`, `POST /api/storage-rooms`, `GET/PUT/DELETE /api/storage-rooms/{id}` |
 | Quản lý thiết bị (chưa có màn hình) | `GET /api/device-types` (chọn loại), `POST /api/devices`, `PUT /api/devices/{id}`, `DELETE /api/devices/{id}`, `PATCH /api/devices/{id}/activate`; danh sách có cả thiết bị đã ngừng: `GET /api/storage-rooms/{room_id}/devices?include_inactive=true` |
@@ -783,7 +880,7 @@ ws://<host>/api/ws/storage-rooms/{room_id}?token=<access_token>
 
 - Bị từ chối khi thiếu token, token sai hoặc hết hạn, người dùng không tồn tại hoặc bị khóa, hoặc phòng ngoài phạm vi. `?user_id=` chỉ được nhận khi `AUTH_VIA_HEADER=true`. Backend từ chối trước khi bắt tay xong, nên trình duyệt báo mã đóng **1006** và log uvicorn ghi `403 [rejected]`.
 - Danh sách thiết bị của phòng lấy từ CSDL lúc có người mở phòng (bỏ thiết bị `NGUNG_SU_DUNG`), sau đó **tự cập nhật** theo sự kiện `device.*`: thiết bị mới đăng ký, chuyển vào hoặc chuyển ra, ngừng hoặc dùng lại có hiệu lực ngay, không cần kết nối lại (nhiệm vụ 14.2).
-- Các loại tin gửi xuống: `telemetry.created`, `device.status_changed`, `device.state_changed`, `device.command_executed`, `device.created`, `device.updated`, `device.deactivated`, `device.activated`, `alert.created`, `alert.resolved`. Sự kiện `device.updated` khi chuyển phòng được gửi tới **cả phòng cũ và phòng mới**.
+- Các loại tin gửi xuống: `telemetry.created`, `device.status_changed`, `device.state_changed`, `device.command_executed`, `device.created`, `device.updated`, `device.deactivated`, `device.activated`, `alert.created`, `alert.escalated`, `alert.resolved`. Sự kiện `device.updated` khi chuyển phòng được gửi tới **cả phòng cũ và phòng mới**.
 - Mỗi tin có dạng `{"event": ..., "data": {...}}` (thời gian cùng định dạng với REST), ví dụ:
 
   ```json
@@ -819,6 +916,17 @@ function ketNoi(roomId, token, ten) {
   ws.onclose = (e) => console.log(`[${ten}] ĐÓNG, code = ${e.code}`);
   return ws;
 }
+function thongBao(token, ten) {
+  const ws = new WebSocket(`ws://127.0.0.1:8000/api/ws/notifications?token=${encodeURIComponent(token)}`);
+  ws.onopen = () => console.log(`[${ten}] ĐÃ KẾT NỐI`);
+  ws.onmessage = (e) => console.log(`[${ten}] NHẬN:`, JSON.parse(e.data));
+  ws.onclose = (e) => console.log(`[${ten}] ĐÓNG, code = ${e.code}`);
+  return ws;
+}
+an = thongBao(await dangNhap("chu.an"), "chu.an");
+cuong = thongBao(await dangNhap("ql.cuong"), "ql.cuong");
+dung = thongBao(await dangNhap("ql.dung"), "ql.dung");
+binh = thongBao(await dangNhap("chu.binh"), "chu.binh");
 ```
 
 | Ca | Lệnh | Gửi lên | Mong đợi |
@@ -847,6 +955,19 @@ Kịch bản nhiệm vụ 14.1–14.3 (ca 1–7, đã chạy) và 10, 17 (ca 8�
 | 9 | `POST /api/devices/{quạt}/commands` `{"gia_tri": 1}`, rồi chạy A6 `"<feed>\|1\|THANH_CONG"` | API trả 200; P1 nhận `device.state_changed` (`gia_tri_dieu_khien: 1`) và `device.command_executed`; `NhatKiThaoTac` có một dòng `THANH_CONG` |
 | 10 | Như ca 9 nhưng không chạy A6 | 504; nhật kí `HET_THOI_GIAN`; P1 nhận `alert.created` loại 4. Chạy A6 sau đó: `device.state_changed` và `alert.resolved` |
 | 11 | Nhân viên `nv.em` giao ca rồi gửi lệnh | 403; **không** có dòng nhật kí mới; `/users/me` có `duoc_dieu_khien: false`. Nhận ca lại thì gửi được |
+
+Kịch bản nhiệm vụ 18, 20 (nạp lại dữ liệu mẫu trước):
+
+| # | Làm | Mong đợi |
+|---|---|---|
+| 12 | `nv.em`: `GET /api/audit-logs/operations`; `?tac_nhan=RULE` | `total` 5, chỉ phòng 1, 2; 1 dòng, `ten_tac_nhan` "Bật quạt khi quá nóng" |
+| 13 | `ql.cuong`: `?ma_nguoi_dung=5`; `?ma_nguoi_dung=4` | 1 dòng; 404 |
+| 14 | `ql.dung`: `GET /api/alerts/4` | `noi_dung` "Máy nén A3 không phản hồi lệnh Đặt giá trị…", `lenh_lien_quan` có lệnh `HET_THOI_GIAN` |
+| 15 | `ql.cuong`: `GET /api/alerts/2` | `lenh_lien_quan` là lệnh bật Quạt A2 của rule 5 |
+| 16 | `ql.dung` (chưa nhận ca): `PATCH /api/alerts/3` xử lý | 403 `Check in before handling alerts`; nhận ca rồi gửi lại thì 200 |
+| 17 | `nv.em`: `PATCH /api/alerts/5` `{"trang_thai_xu_ly":"DA_LEO_THANG"}` hai lần | 200 rồi 409; P1 nhận `alert.escalated` (`tu_dong: false`) |
+| 18 | `ql.cuong`: xử lý cảnh báo 5 không ghi chú; có ghi chú | 422; 200, `ma_nguoi_xu_ly` 3, P1 nhận `alert.resolved` |
+| 19 | Đặt `ALERT_ESCALATE_MINUTES=1`, khởi động lại backend, chờ 1–2 phút | Cảnh báo `CHUA_XU_LY` thành `DA_LEO_THANG`, có `alert.escalated` (`tu_dong: true`) |
 
 Để thử nhanh ca 6, 7, 8, tạm hạ ngưỡng: `UPDATE RuleEngine SET gioi_han_tren = 60 WHERE ma_xu_ly = 'CANH_BAO_MAT_KET_NOI';`, thử xong trả về `300`.
 
@@ -916,6 +1037,10 @@ Ví dụ (cột đầu là mã người dùng đăng nhập):
 | 1 | `POST /api/attendance/check-in` | 403 (chủ doanh nghiệp không chấm công) |
 | 3 | `POST /api/devices/{quạt A1}/commands` sau khi giao ca | 403 (quản lý kho cũng cần đang trong ca) |
 | 3 | `GET /api/attendance?ma_nguoi_dung=9` | 404 (nhân viên của tổ chức khác) |
+| 5 | `GET /api/alerts?chi_dang_mo=true` | Cảnh báo chưa xử lý của phòng 1, 2 |
+| 5 | `GET /api/alerts/4` | 404 (phòng 3) |
+| 5 | `GET /api/audit-logs/operations?ma_nguoi_dung=3` | 404 (quản lý không phải cấp dưới) |
+| 3 | `PATCH /api/alerts/5` `{"trang_thai_xu_ly":"DA_XU_LY"}` | 422 (thiếu `ghi_chu_xu_ly`) |
 
 Thiết bị thật đang dùng feed `a1-nhiet-do` (thiết bị 1), `a1-do-am` (2), `a1-ap-suat` (11). Các feed `a2-*`, `a3-*`, `b1-*` chỉ có trong dữ liệu mẫu.
 
@@ -936,17 +1061,18 @@ Thiết bị thật đang dùng feed `a1-nhiet-do` (thiết bị 1), `a1-do-am` 
 - **Lệnh đang chờ nằm trong bộ nhớ**: khởi động lại backend giữa lúc chờ làm yêu cầu đó lỗi; phản hồi đến sau chỉ cập nhật giá trị hiện tại.
 - **Mỗi thiết bị chỉ một lệnh chờ**; chỉ nhận giá trị 0/1 (quạt MOSFET 0–100 để sau).
 - **Hai phản hồi khác giá trị trong cùng một giây** của một thiết bị chỉ giữ giá trị sau (`UNIQUE(ma_thiet_bi, thoi_gian_ghi)` của V4); giá trị hiện tại vẫn đúng, lịch sử thiếu một lần đổi.
-- **Thông báo cảnh báo chỉ tới người đang mở WebSocket của phòng.**
+- **Thông báo cảnh báo chỉ tới người đang mở WebSocket của phòng**, kể cả `alert.escalated`: quản lý, chủ doanh nghiệp không mở phòng đó không nhận ngay (UC08-A3 mới đủ phần trạng thái). Cảnh báo chỉ hiện trong ứng dụng; SMS, email, push là hướng phát triển.
+- **Nội dung cảnh báo dựng lại khi đọc**: cảnh báo mất kết nối đã đóng (thiết bị đã gửi lại) hiện "không gửi dữ liệu từ chưa rõ", vì thời gian hoạt động lần cuối đã đổi.
+- **Nhật kí thao tác, cảnh báo đi theo phòng hiện tại của thiết bị**: chuyển thiết bị sang phòng khác thì lịch sử hiện ở phòng mới.
+- **Lệnh liên quan của cảnh báo theo rule** dựa vào quy ước với rule engine (nhiệm vụ 11): lệnh ghi `ma_rule`, rule gắn với cảm biến qua `ThietLapRule`, lệnh gửi trong vòng 1 phút trước lúc phát cảnh báo hoặc sau đó.
 - **Mật khẩu dài hơn 72 byte** làm tạo tài khoản (`users.py`) trả 500 (giới hạn của bcrypt); đăng nhập không bị ảnh hưởng.
 
 ## Việc tiếp theo
 
-- Nhiệm vụ 11: rule engine (đánh giá ngưỡng, cảnh báo loại 1, 2, 5 qua `alert_service`, thiết bị phản ứng qua `command_service` với `rule_id`), API cấu hình rule; bật LED, còi qua feed `canh-bao`.
+- Nhiệm vụ 11: rule engine (đánh giá ngưỡng, cảnh báo loại 1, 2, 5 qua `alert_service.create_alert(rule_id=, value=)`, thiết bị phản ứng qua `command_service` với `rule_id`), API cấu hình rule; bật LED, còi qua feed `canh-bao`. Ghi cảnh báo rồi mới gửi lệnh, để chi tiết cảnh báo có `lenh_lien_quan`.
 - Nhiệm vụ 16: lịch tự động qua `command_service` với `schedule_id` (chỉ gửi lúc bắt đầu, kết thúc; múi giờ Việt Nam).
-- Nhiệm vụ 18: API danh sách và xử lý cảnh báo; leo thang tự động.
-- Nhiệm vụ 20 (bổ sung): theo dõi nhật kí thao tác và nhật kí cảnh báo (dùng lại cách lọc phạm vi, phân trang của `GET /api/attendance`).
-- WebSocket theo người dùng cho `message.*` và `alert.*`.
-- Frontend: đăng nhập, điều khiển, thông báo cảnh báo (`Frontend-guideline.md`).
+- WebSocket theo người dùng cho `message.*` và `alert.*` (gửi `alert.created`, `alert.escalated` tới quản lý và chủ doanh nghiệp của phòng): phần còn lại của UC08-A3.
+- Frontend: đăng nhập, điều khiển, cảnh báo (danh sách, leo thang, xử lý), màn hình nhật kí (`Frontend-guideline.md`).
 - Firmware: phản hồi lệnh trên `phan-hoi` (`Firmware-guideline.md`, mục 5).
 - Nhiệm vụ 7.1: tái cấu trúc `iot_gateway.py` thành `app/iot/` theo mẫu Adapter (`IoTAdapter`, `AdafruitAdapter`, `FakeAdapter`, chọn qua `IOT_PROVIDER`).
 - Nhiệm vụ 23.1: API tổng kết dữ liệu theo khoảng (series) cho báo cáo của chủ doanh nghiệp và quản lý kho.
@@ -968,7 +1094,9 @@ Thiết bị thật đang dùng feed `a1-nhiet-do` (thiết bị 1), `a1-do-am` 
 | Gửi lệnh trả 504 | Bo mạch không gửi `phan-hoi`, sai định dạng, hoặc sai giá trị | Xem feed `phan-hoi` trên io.adafruit.com; log `Bỏ qua phản hồi sai định dạng`; định dạng ở `Firmware-guideline.md` mục 5 |
 | Gửi lệnh trả 503 | Backend chưa kết nối Adafruit IO | Xem log `Đã kết nối Adafruit IO`; kiểm tra `AIO_USERNAME`, `AIO_KEY` |
 | Gửi lệnh trả 409 `Device is MAT_KET_NOI` | Bo mạch không gửi `trang-thai` hoặc sai MAC | Như dòng "Quạt, máy nén hiện `MAT_KET_NOI`" |
-| Nhân viên vận hành, quản lý kho gửi lệnh trả 403 `Check in before ...` | Chưa có ca đang mở | `POST /api/attendance/check-in` |
+| Nhân viên vận hành, quản lý kho gửi lệnh trả 403 `Check in before ...` (hoặc xử lý cảnh báo trả `Check in before handling alerts`) | Chưa có ca đang mở | `POST /api/attendance/check-in` |
+| Xử lý cảnh báo trả 422 | Thiếu `ghi_chu_xu_ly`, hoặc gửi trạng thái `CHUA_XU_LY` | Gửi ghi chú; chỉ dùng `DA_LEO_THANG` hoặc `DA_XU_LY` |
+| Cảnh báo không tự leo thang | `ALERT_ESCALATE_MINUTES=0`, hoặc chưa đủ số phút | Kiểm tra `backend/.env`; khởi động lại backend sau khi đổi |
 | Giao ca trả 500, log có `3819` `NhatKiChamCong_chk_ThoiGianGiaoCa_ThoiGianNhanCa` | Giờ nhận ca trong CSDL ở tương lai so với giờ UTC: MySQL không chạy UTC mà `du_lieu_mau.sql` dùng `NOW()` | Chạy MySQL bằng Docker Compose (mặc định UTC), hoặc đổi `SET @t0 = NOW();` thành `UTC_TIMESTAMP()` trong file dữ liệu mẫu rồi nạp lại |
 | `NotImplementedError` (`add_reader`) ở phần Adafruit | Windows, chạy uvicorn không có `--reload` | Thêm `--reload` hoặc dùng `python dev_server.py` |
 | Log lặp lại `Lỗi kết nối Adafruit IO (OperationalError...)` kèm `3819` / `Check constraint ... is violated` | CSDL chưa migrate V5, V6; đóng cảnh báo mất kết nối bị từ chối | `docker compose run --rm flyway migrate`, kiểm tra `flyway info` có V5, V6 `Success` |
