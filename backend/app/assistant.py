@@ -229,28 +229,29 @@ async def _execute_via_command_service(
     user: dict,
     pending: PendingCommand,
 ) -> dict[str, Any]:
-    """Điểm nối duy nhất sang command-service (Nhiệm vụ 10 - UC09).
+    """Điểm nối duy nhất sang device_control.send_device_command (Nhiệm vụ 10 - UC09).
 
-    Tuyệt đối không publish MQTT trực tiếp ở đây. Khi command-service sẵn sàng,
-    gọi service đó với đầy đủ thông tin user để áp dụng kiểm tra quyền, phạm vi,
-    trạng thái thiết bị, ca làm việc đang mở (UC09-E5), chờ phản hồi và ghi nhật ký.
+    Dùng import động để backend không lỗi khởi động khi nhánh chứa device_control.py
+    chưa merge vào main, nhưng vẫn giữ nguyên nguyên tắc fail-closed (không publish MQTT trực tiếp).
     """
-    # TODO: Thay bằng lời gọi thật tới command-service, ví dụ:
-    # from app.command_service import send_device_command
-    # return await send_device_command(
-    #     session=session,
-    #     user=user,
-    #     device_id=pending.device_id,
-    #     command=pending.command,
-    # )
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail=(
-            "Chưa gắn hàm command-service (Nhiệm vụ 10) vào trợ lý AI. "
-            "Lệnh chưa được gửi để đảm bảo không bỏ qua kiểm tra quyền, ca làm việc và nhật ký."
-        ),
-    )
+    try:
+        from app.device_control import DeviceCommandRequest, send_device_command
+    except ImportError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_501_NOT_IMPLEMENTED,
+            detail=(
+                "Module app.device_control (Nhiệm vụ 10) chưa có trên nhánh hiện tại. "
+                "Lệnh chưa được gửi để đảm bảo không bỏ qua kiểm tra quyền, phạm vi và nhật ký."
+            ),
+        ) from exc
 
+    command_name = "TURN_ON" if pending.command == "ON" else "TURN_OFF"
+    return await send_device_command(
+        device_id=pending.device_id,
+        payload=DeviceCommandRequest(command=command_name),
+        user=user,
+        session=session,
+    )
 
 # ---------------------------------------------------------------------------
 # LLM provider interface (dễ cắm SDK sau khi nhóm chốt mục 17)
