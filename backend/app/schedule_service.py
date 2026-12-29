@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -58,7 +58,9 @@ def _is_active_now(start_dt: datetime, end_dt: datetime, now_local: datetime) ->
 async def _resolve_action_type_id(session: AsyncSession) -> int | None:
     row = (
         await session.execute(
-            text("SELECT ma_phan_loai_thao_tac FROM PhanLoaiThaoTac ORDER BY ma_phan_loai_thao_tac ASC LIMIT 1")
+            text(
+                "SELECT ma_phan_loai_thao_tac FROM PhanLoaiThaoTac ORDER BY ma_phan_loai_thao_tac ASC LIMIT 1"
+            )
         )
     ).first()
     return int(row.ma_phan_loai_thao_tac) if row else None
@@ -109,7 +111,7 @@ async def _write_schedule_audit_log(
         {
             "device_id": device_id,
             "schedule_id": schedule_id,
-            "recorded_at": datetime.now(timezone.utc).replace(tzinfo=None),
+            "recorded_at": datetime.now(UTC).replace(tzinfo=None),
             "old_val": detail[:50],
             "new_val": command[:50],
             "action_type_id": action_type_id,
@@ -365,7 +367,7 @@ async def reload_schedules(scheduler: Any | None = None) -> None:
     if _schedule_task is None or _schedule_task.done():
         _schedule_task = asyncio.create_task(_schedule_loop(), name="uc03_schedule_loop")
         logger.info("TelemetryScheduler không phơi APScheduler; đã bật vòng lặp nền uc03_schedule_loop")
-        
+
 
 async def stop_schedule_loop() -> None:
     """Hủy vòng lặp nền dự phòng nếu đang chạy."""

@@ -42,7 +42,7 @@ ALERT_SELECT = """
     SELECT nk.ma_nhat_ki_canh_bao, nk.ma_thiet_bi, tb.ten_thiet_bi, tb.ma_phong_kho, pk.ten_phong_kho,
            nk.ma_canh_bao, pc.ten_phan_loai_canh_bao, pc.thong_tin_mo_ta,
            nk.ma_rule, r.ten_rule, r.gioi_han_tren, r.gioi_han_duoi,
-           nk.gia_tri_canh_bao, pl.don_vi_do, tb.thoi_gian_hoat_dong_lan_cuoi,
+           nk.gia_tri_canh_bao, nk.nguong_canh_bao, pl.don_vi_do, tb.thoi_gian_hoat_dong_lan_cuoi,
            CASE WHEN nk.ma_canh_bao = 4 THEN (
                SELECT pt.ten_phan_loai_thao_tac
                FROM NhatKiThaoTac tt
@@ -70,12 +70,21 @@ def alert_json(row: Row) -> dict[str, Any]:
     last_seen = row.thoi_gian_hoat_dong_lan_cuoi
     if last_seen and last_seen > row.thoi_gian_phat:
         last_seen = None
+    # Ngưỡng lúc phát (V8) để nội dung không đổi khi rule bị sửa; cảnh báo cũ chưa có thì dùng ngưỡng hiện tại
+    upper = (
+        row.nguong_canh_bao if row.ma_canh_bao == 1 and row.nguong_canh_bao is not None else row.gioi_han_tren
+    )
+    lower = (
+        row.nguong_canh_bao
+        if row.ma_canh_bao in (2, 5) and row.nguong_canh_bao is not None
+        else row.gioi_han_duoi
+    )
     values = _Values(
         thiet_bi=row.ten_thiet_bi,
         gia_tri=_number(row.gia_tri_canh_bao),
         don_vi=row.don_vi_do or "",
-        gioi_han_tren=_number(row.gioi_han_tren),
-        gioi_han_duoi=_number(row.gioi_han_duoi),
+        gioi_han_tren=_number(upper),
+        gioi_han_duoi=_number(lower),
         thoi_gian_hoat_dong_lan_cuoi=_vn_text(last_seen),
         thao_tac=row.thao_tac or "",
     )
@@ -91,6 +100,7 @@ def alert_json(row: Row) -> dict[str, Any]:
         "ma_rule": row.ma_rule,
         "ten_rule": row.ten_rule,
         "gia_tri_canh_bao": row.gia_tri_canh_bao,
+        "nguong_canh_bao": row.nguong_canh_bao,
         "don_vi_do": row.don_vi_do,
         "thoi_gian_phat": _iso(row.thoi_gian_phat),
         "trang_thai_xu_ly": row.trang_thai_xu_ly,
@@ -124,8 +134,10 @@ async def create_alert(
     *,
     rule_id: int | None = None,
     value: float | None = None,
+    threshold: float | None = None,
 ) -> dict[str, Any] | None:
     """Ghi một cảnh báo nếu thiết bị chưa có cảnh báo cùng loại, cùng rule đang mở.
+    threshold: ngưỡng bị vượt lúc phát (cảnh báo theo rule), lưu vào nguong_canh_bao.
     Trả dữ liệu cho alert.created, hoặc None nếu đã có cảnh báo đang mở.
     Cảnh báo loại 4: ghi nhật kí lệnh HET_THOI_GIAN trước để nội dung có tên thao tác."""
     already_open = (
@@ -144,10 +156,18 @@ async def create_alert(
 
     result = await session.execute(
         text("""
-            INSERT INTO NhatKiCanhBao (ma_thiet_bi, ma_rule, thoi_gian_phat, gia_tri_canh_bao, ma_canh_bao)
-            VALUES (:device_id, :rule_id, :now, :value, :alert_type)
+            INSERT INTO NhatKiCanhBao
+                (ma_thiet_bi, ma_rule, thoi_gian_phat, gia_tri_canh_bao, nguong_canh_bao, ma_canh_bao)
+            VALUES (:device_id, :rule_id, :now, :value, :threshold, :alert_type)
         """),
-        {"device_id": device_id, "rule_id": rule_id, "now": now, "value": value, "alert_type": alert_type},
+        {
+            "device_id": device_id,
+            "rule_id": rule_id,
+            "now": now,
+            "value": value,
+            "threshold": threshold,
+            "alert_type": alert_type,
+        },
     )
     return (await load_alerts(session, [result.lastrowid]))[0]
 

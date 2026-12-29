@@ -55,7 +55,6 @@ async def list_warehouses(
         ORDER BY nk.ma_nha_kho
     """).bindparams(ids=warehouse_ids)
     # SQLAlchemy expanding bindparam for IN clause
-    from sqlalchemy import bindparam
 
     sql = text("""
         SELECT nk.ma_nha_kho, nk.ma_chu_doanh_nghiep, nk.ten_nha_kho, nk.vi_tri_nha_kho,
@@ -81,15 +80,19 @@ async def get_warehouse(
         raise HTTPException(404, "Warehouse not found")
 
     wh = (
-        await session.execute(
-            text("""
+        (
+            await session.execute(
+                text("""
                 SELECT ma_nha_kho, ma_chu_doanh_nghiep, ten_nha_kho, vi_tri_nha_kho
                 FROM NhaKho
                 WHERE ma_nha_kho = :id
             """),
-            {"id": warehouse_id},
+                {"id": warehouse_id},
+            )
         )
-    ).mappings().one()
+        .mappings()
+        .one()
+    )
 
     # Lọc phòng kho theo phạm vi của người dùng
     if user["role"] == OWNER:
@@ -148,15 +151,19 @@ async def create_warehouse(
     new_id = result.lastrowid
 
     row = (
-        await session.execute(
-            text("""
+        (
+            await session.execute(
+                text("""
                 SELECT ma_nha_kho, ma_chu_doanh_nghiep, ten_nha_kho, vi_tri_nha_kho
                 FROM NhaKho
                 WHERE ma_nha_kho = :id
             """),
-            {"id": new_id},
+                {"id": new_id},
+            )
         )
-    ).mappings().one()
+        .mappings()
+        .one()
+    )
     return dict(row)
 
 
@@ -192,15 +199,19 @@ async def update_warehouse(
     await session.commit()
 
     row = (
-        await session.execute(
-            text("""
+        (
+            await session.execute(
+                text("""
                 SELECT ma_nha_kho, ma_chu_doanh_nghiep, ten_nha_kho, vi_tri_nha_kho
                 FROM NhaKho
                 WHERE ma_nha_kho = :id
             """),
-            {"id": warehouse_id},
+                {"id": warehouse_id},
+            )
         )
-    ).mappings().one()
+        .mappings()
+        .one()
+    )
     return dict(row)
 
 

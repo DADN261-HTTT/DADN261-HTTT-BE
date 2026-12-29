@@ -1,4 +1,4 @@
-"""Tác vụ nền kiểm tra thiết bị mất tín hiệu (Nhiệm vụ 17.1)."""
+"""Tác vụ nền: kiểm tra thiết bị mất tín hiệu (nhiệm vụ 17, 17.1), tự leo thang cảnh báo (nhiệm vụ 18)."""
 
 from datetime import UTC, datetime, timedelta
 
@@ -6,22 +6,20 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.alert_service import DISCONNECT, create_alert, escalate_overdue_alerts, notify_alerts
+from app.configuration import config
 from app.database import SessionLocal
 from app.event_bus import event_bus
-from app.alert_service import create_alert,DISCONNECT, escalate_overdue_alerts, notify_alerts
-from app.configuration import config
 
-DISCONNECT_RULE_CODE = "CANH_BAO_MAT_KET_NOI"
 DEFAULT_TIMEOUT_SECONDS = 300
 CHECK_INTERVAL_SECONDS = 60
 
 
 async def get_timeout_seconds(session: AsyncSession) -> int:
-    """Ngưỡng mất kết nối (giây) từ rule CANH_BAO_MAT_KET_NOI; dùng chung với device_status."""
+    """Ngưỡng mất kết nối (giây): gioi_han_tren của rule nguồn MAT_KET_NOI (V5, V8); dùng chung với device_status."""
     row = (
         await session.execute(
-            text("SELECT gioi_han_tren FROM RuleEngine WHERE ma_xu_ly = :code LIMIT 1"),
-            {"code": DISCONNECT_RULE_CODE},
+            text("SELECT gioi_han_tren FROM RuleEngine WHERE nguon_du_lieu = 'MAT_KET_NOI' LIMIT 1"),
         )
     ).first()
     if row and row.gioi_han_tren and row.gioi_han_tren > 0:
@@ -88,6 +86,7 @@ async def check_disconnected_devices() -> None:
         await event_bus.publish("device.status_changed", payload)
     await notify_alerts(created=alerts_to_publish)
 
+
 async def check_overdue_alerts() -> None:
     """UC08-A3: cảnh báo chưa xử lý quá ALERT_ESCALATE_MINUTES phút chuyển DA_LEO_THANG, phát alert.escalated."""
     if config.alert_escalate_minutes <= 0:
@@ -96,6 +95,7 @@ async def check_overdue_alerts() -> None:
     async with SessionLocal() as session, session.begin():
         escalated = await escalate_overdue_alerts(session, now_utc, config.alert_escalate_minutes)
     await notify_alerts(escalated=escalated)
+
 
 class DeviceMonitor:
     def __init__(self) -> None:

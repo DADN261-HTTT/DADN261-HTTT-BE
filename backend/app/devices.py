@@ -86,7 +86,8 @@ async def get_device_detail(
     device = await get_device(session, user, device_id)
 
     rule_sql = text("""
-        SELECT r.ma_rule, r.ten_rule, r.ma_xu_ly, r.gioi_han_tren, r.gioi_han_duoi
+        SELECT r.ma_rule, r.ten_rule, r.nguon_du_lieu, r.ma_phan_loai_thiet_bi,
+               r.gioi_han_tren, r.ma_xu_ly_tren, r.gioi_han_duoi, r.ma_xu_ly_duoi
         FROM ThietLapRule tl
         JOIN RuleEngine r ON r.ma_rule = tl.ma_rule
         WHERE tl.ma_thiet_bi = :device_id

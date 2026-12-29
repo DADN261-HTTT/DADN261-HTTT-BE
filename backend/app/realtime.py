@@ -46,9 +46,9 @@ class RealtimeManager:
         """thiết bị báo trạng thái mới cho phòng chứa"""
         await self.send_to_room(data["ma_phong_kho"], "device.status_changed", data)
 
-    async def on_command_executed(self, data: dict) -> None:
-        """device.command_executed: báo kết quả lệnh cho mọi người đang xem phòng."""
-        await self.send_to_room(data["ma_phong_kho"], "device.command_executed", data)
+    async def on_room_event(self, event_name: str, data: dict) -> None:
+        """Sự kiện có ma_phong_kho (lệnh, giá trị điều khiển, cảnh báo): gửi tới phòng đó."""
+        await self.send_to_room(data["ma_phong_kho"], event_name, data)
 
     async def on_device_changed(self, event_name: str, data: dict) -> None:
         """device.created/activated/updated/deactivated: cập nhật danh sách thiết bị của phòng.
@@ -67,7 +67,6 @@ class RealtimeManager:
 realtime_manager = RealtimeManager()
 event_bus.subscribe("telemetry.created", realtime_manager.on_telemetry)
 event_bus.subscribe("device.status_changed", realtime_manager.on_device_status_changed)
-event_bus.subscribe("device.command_executed", realtime_manager.on_command_executed)
 for _event_name in (
     "device.command_executed",
     "device.state_changed",
@@ -75,6 +74,8 @@ for _event_name in (
     "alert.resolved",
     "alert.escalated",
 ):
+    event_bus.subscribe(_event_name, partial(realtime_manager.on_room_event, _event_name))
+for _event_name in ("device.created", "device.activated", "device.updated", "device.deactivated"):
     event_bus.subscribe(_event_name, partial(realtime_manager.on_device_changed, _event_name))
 
 

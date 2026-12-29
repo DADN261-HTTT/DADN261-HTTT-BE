@@ -220,7 +220,7 @@ async def update_device(
     return updated
 
 
-@router.delete("/devices/{device_id}/deactivate")
+@router.delete("/devices/{device_id}")
 async def deactivate_device(
     device_id: int, user: dict = Depends(get_current_user), session: AsyncSession = Depends(get_session)
 ):
