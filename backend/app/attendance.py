@@ -77,7 +77,7 @@ async def check_in(
     if user["role"] == OWNER:
         raise HTTPException(403, "Only assigned staff or room managers can check in")
     await _check_password(session, user["user_id"], body.mat_khau)
-    
+
     if await _get_open_shift(session, user["user_id"]):
         raise HTTPException(409, "A shift is already open")
     try:

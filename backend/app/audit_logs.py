@@ -20,13 +20,15 @@ from app.users import _get_subordinate_ids
 router = APIRouter(prefix="/api/audit-logs", tags=["Audit Logs"])
 
 ActorType = Literal["NGUOI_DUNG", "LICH_TRINH", "RULE"]
-OperationResult = Literal["THANH_CONG", "THAT_BAI", "HET_THOI_GIAN"]
+# BO_QUA: mốc lịch trình không cần gửi lệnh (V10)
+OperationResult = Literal["THANH_CONG", "THAT_BAI", "HET_THOI_GIAN", "BO_QUA"]
 
 OPERATION_SELECT = """
     SELECT tt.ma_nhat_ki_thao_tac, tt.thoi_gian_ghi,
            tt.ma_thiet_bi, tb.ten_thiet_bi, tb.ma_phong_kho, pk.ten_phong_kho,
            tt.ma_nguoi_dung, nd.ten_nguoi_dung, tt.ma_lich_trinh, lt.ten_lich_trinh, tt.ma_rule, r.ten_rule,
-           tt.ma_thao_tac, pt.ten_phan_loai_thao_tac, tt.thong_so_goc, tt.thong_so_moi, tt.ket_qua_thao_tac
+           tt.ma_thao_tac, pt.ten_phan_loai_thao_tac, tt.thong_so_goc, tt.thong_so_moi, tt.ket_qua_thao_tac,
+           tt.ghi_chu
     FROM NhatKiThaoTac tt
     JOIN ThietBiIot tb ON tb.ma_thiet_bi = tt.ma_thiet_bi
     JOIN PhongKho pk ON pk.ma_phong_kho = tb.ma_phong_kho
@@ -77,6 +79,7 @@ def operation_json(row: Row) -> dict[str, Any]:
         "thong_so_goc": row.thong_so_goc,
         "thong_so_moi": row.thong_so_moi,
         "ket_qua_thao_tac": row.ket_qua_thao_tac,
+        "ghi_chu": row.ghi_chu,  # lý do của dòng BO_QUA
     }
 
 
@@ -117,7 +120,8 @@ async def list_operations(
     user: dict = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """Nhật kí lệnh điều khiển (người dùng, lịch trình, rule), mới nhất trước."""
+    """Nhật kí lệnh điều khiển (người dùng, lịch trình, rule), mới nhất trước.
+    Dòng BO_QUA: mốc lịch trình không cần gửi lệnh, lý do trong ghi_chu."""
     rooms = await get_room_ids(session, user)
     await check_room_and_device(session, rooms, ma_phong_kho, ma_thiet_bi)
     if ma_nguoi_dung is not None:

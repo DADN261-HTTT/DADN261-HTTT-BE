@@ -1,18 +1,16 @@
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import bindparam, text
-from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
+from sqlalchemy import bindparam, text
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database import get_session
 from app.auth import MANAGER, OWNER, get_current_user, get_room_ids
+from app.database import get_session
 
 router = APIRouter(prefix="/api", tags=["Storage rooms"])
 DASHBOARD_HOURS = 24
-VALUE_RULE_CODES = ["CANH_BAO_NGOAI_KHOANG", "BAT_KHI_VUOT_NGUONG_TREN"]
 
 
 def to_json_row(row) -> dict:
@@ -93,16 +91,14 @@ async def get_room_readings(
             SELECT tl.ma_thiet_bi, r.ma_rule, r.ten_rule, r.gioi_han_tren, r.gioi_han_duoi
             FROM ThietLapRule tl
             JOIN RuleEngine r ON r.ma_rule = tl.ma_rule
-            WHERE tl.ma_thiet_bi IN :sensor_ids AND r.ma_xu_ly IN :rule_codes
+            WHERE tl.ma_thiet_bi IN :sensor_ids AND r.nguon_du_lieu = 'SO_DO'
             ORDER BY tl.ma_thiet_bi, r.ma_rule
-        """).bindparams(bindparam("sensor_ids", expanding=True), bindparam("rule_codes", expanding=True))
-        rule_rows = await session.execute(
-            rule_sql, {"sensor_ids": sensor_ids, "rule_codes": VALUE_RULE_CODES}
-        )
+        """).bindparams(bindparam("sensor_ids", expanding=True))
+        rule_rows = await session.execute(rule_sql, {"sensor_ids": sensor_ids})
         for row in rule_rows.mappings():
             item = dict(row)
             thresholds[item.pop("ma_thiet_bi")].append(item)
-        
+
         reading_sql = text("""
             SELECT ma_thiet_bi, thoi_gian_ghi, gia_tri_thong_so
             FROM BangGhiDuLieu
@@ -167,8 +163,9 @@ async def get_storage_room(
         raise HTTPException(404, "Không tìm thấy phòng kho")
 
     row = (
-        await session.execute(
-            text("""
+        (
+            await session.execute(
+                text("""
                 SELECT pk.ma_phong_kho, pk.ma_nha_kho, nk.ten_nha_kho,
                        pk.ma_nguoi_quan_ly, nd.ten_nguoi_dung AS ten_nguoi_quan_ly,
                        pk.ten_phong_kho, pk.vi_tri_phong_kho, pk.thong_tin_phong_kho
@@ -177,9 +174,12 @@ async def get_storage_room(
                 JOIN NguoiDung nd ON nd.ma_nguoi_dung = pk.ma_nguoi_quan_ly
                 WHERE pk.ma_phong_kho = :id
             """),
-            {"id": room_id},
+                {"id": room_id},
+            )
         )
-    ).mappings().one()
+        .mappings()
+        .one()
+    )
     return dict(row)
 
 
@@ -221,16 +221,20 @@ async def create_storage_room(
     new_id = result.lastrowid
 
     row = (
-        await session.execute(
-            text("""
+        (
+            await session.execute(
+                text("""
                 SELECT ma_phong_kho, ma_nha_kho, ma_nguoi_quan_ly,
                        ten_phong_kho, vi_tri_phong_kho, thong_tin_phong_kho
                 FROM PhongKho
                 WHERE ma_phong_kho = :id
             """),
-            {"id": new_id},
+                {"id": new_id},
+            )
         )
-    ).mappings().one()
+        .mappings()
+        .one()
+    )
     return dict(row)
 
 
@@ -265,16 +269,20 @@ async def update_storage_room(
     await session.commit()
 
     row = (
-        await session.execute(
-            text("""
+        (
+            await session.execute(
+                text("""
                 SELECT ma_phong_kho, ma_nha_kho, ma_nguoi_quan_ly,
                        ten_phong_kho, vi_tri_phong_kho, thong_tin_phong_kho
                 FROM PhongKho
                 WHERE ma_phong_kho = :id
             """),
-            {"id": room_id},
+                {"id": room_id},
+            )
         )
-    ).mappings().one()
+        .mappings()
+        .one()
+    )
     return dict(row)
 
 

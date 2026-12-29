@@ -19,7 +19,7 @@ from app.audit_logs import (
     operation_json,
     to_utc,
 )
-from app.auth import get_current_user, get_room_ids, can_control_devices
+from app.auth import can_control_devices, get_current_user, get_room_ids
 from app.database import get_session
 
 router = APIRouter(prefix="/api/alerts", tags=["Alerts"])

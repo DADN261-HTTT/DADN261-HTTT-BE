@@ -1,8 +1,8 @@
 -- =====================================================================
--- KIỂM THỬ RÀNG BUỘC (CHECK, UNIQUE, KHÓA NGOẠI, TRIGGER) CỦA V1–V4
+-- KIỂM THỬ RÀNG BUỘC (CHECK, UNIQUE, KHÓA NGOẠI, TRIGGER) CỦA V1–V10
 --
 -- Chạy trên CSDL DADN261_test bằng tài khoản dadn_migration
--- (cần quyền tạo thủ tục và bảng tạm). CSDL phải đã migrate tới V4.
+-- (cần quyền tạo thủ tục và bảng tạm). CSDL phải đã migrate tới V10.
 --
 -- Cách hoạt động:
 --   - Hai thủ tục tạm kt_chay / kt_kiem_tra chạy từng câu lệnh, bắt lỗi và
@@ -148,24 +148,24 @@ CALL kt_chay('T01', 'RB13', 'Pin 101 % bị từ chối', 3819,
     "INSERT INTO ThietBiIot (ma_phan_loai, feed_key, dung_luong_pin, ma_phong_kho) VALUES (1, 'kt-pin-101', 101, @phong1)");
 CALL kt_chay('T02', 'RB13', 'Pin 100 % hợp lệ', 0,
     "INSERT INTO ThietBiIot (ma_phan_loai, feed_key, dung_luong_pin, ma_phong_kho) VALUES (1, 'kt-pin-100', 100, @phong1)");
-CALL kt_chay('T03', 'RB16', 'Lịch kết thúc trước khi bắt đầu', 3819,
-    "INSERT INTO LichTrinhTuDong (thoi_gian_bat_dau, thoi_gian_ket_thuc, ma_xu_ly) VALUES ('2026-01-01 10:00:00', '2026-01-01 09:00:00', 'KT')");
-CALL kt_chay('T04', 'RB16', 'Lịch qua đêm (kết thúc ngày hôm sau) hợp lệ', 0,
-    "INSERT INTO LichTrinhTuDong (thoi_gian_bat_dau, thoi_gian_ket_thuc, ma_xu_ly) VALUES ('2026-01-01 22:00:00', '2026-01-02 06:00:00', 'KT')");
+CALL kt_chay('T03', 'RB16', 'Lịch có giờ kết thúc bằng giờ bắt đầu (V8)', 3819,
+    "INSERT INTO LichTrinhTuDong (thoi_gian_bat_dau, thoi_gian_ket_thuc, ma_xu_ly_bat_dau, ma_xu_ly_ket_thuc) VALUES ('10:00', '10:00', 'TAT_THIET_BI', 'KHOI_PHUC')");
+CALL kt_chay('T04', 'RB16', 'Lịch qua đêm (giờ kết thúc nhỏ hơn giờ bắt đầu) hợp lệ (V8)', 0,
+    "INSERT INTO LichTrinhTuDong (thoi_gian_bat_dau, thoi_gian_ket_thuc, ma_xu_ly_bat_dau, ma_xu_ly_ket_thuc) VALUES ('22:00', '06:00', 'BAT_THIET_BI', 'TAT_THIET_BI')");
 CALL kt_chay('T05', 'RB17', 'Rule không có giới hạn nào', 3819,
-    "INSERT INTO RuleEngine (ma_xu_ly) VALUES ('KT')");
+    "INSERT INTO RuleEngine (ma_phan_loai_thiet_bi) VALUES (1)");
 CALL kt_chay('T06', 'RB17', 'Rule có giới hạn dưới bằng giới hạn trên', 3819,
-    "INSERT INTO RuleEngine (gioi_han_tren, gioi_han_duoi, ma_xu_ly) VALUES (5, 5, 'KT')");
+    "INSERT INTO RuleEngine (ma_phan_loai_thiet_bi, gioi_han_tren, ma_xu_ly_tren, gioi_han_duoi, ma_xu_ly_duoi) VALUES (1, 5, 'CANH_BAO', 5, 'CANH_BAO')");
 CALL kt_chay('T07', 'RB17', 'Rule chỉ có giới hạn trên hợp lệ', 0,
-    "INSERT INTO RuleEngine (gioi_han_tren, ma_xu_ly) VALUES (8, 'KT')");
+    "INSERT INTO RuleEngine (ma_phan_loai_thiet_bi, gioi_han_tren, ma_xu_ly_tren) VALUES (1, 8, 'CANH_BAO')");
 CALL kt_chay('T08', 'RB18', 'Nhật kí thao tác không có tác nhân', 3819,
     "INSERT INTO NhatKiThaoTac (ma_thiet_bi, thong_so_moi, ma_thao_tac, ket_qua_thao_tac) VALUES (@tb_mn, '1', 1, 'THANH_CONG')");
 CALL kt_chay('T09', 'RB18', 'Nhật kí thao tác có hai tác nhân', 3819,
     "INSERT INTO NhatKiThaoTac (ma_thiet_bi, ma_nguoi_dung, ma_rule, thong_so_moi, ma_thao_tac, ket_qua_thao_tac) VALUES (@tb_mn, @nv1, 5, '1', 1, 'THANH_CONG')");
 CALL kt_chay('T10', 'RB23', 'Cảnh báo có thời gian xử lý trước thời gian phát', 3819,
     "INSERT INTO NhatKiCanhBao (ma_thiet_bi, thoi_gian_phat, thoi_gian_xu_ly, ma_canh_bao) VALUES (@tb_cb, @t0, @t0 - INTERVAL 1 HOUR, 3)");
-CALL kt_chay('T11', 'RB24', 'Cảnh báo DA_XU_LY thiếu người xử lý', 3819,
-    "INSERT INTO NhatKiCanhBao (ma_thiet_bi, thoi_gian_phat, trang_thai_xu_ly, thoi_gian_xu_ly, ma_canh_bao) VALUES (@tb_cb, @t0, 'DA_XU_LY', @t0, 3)");
+CALL kt_chay('T11', 'RB24', 'Cảnh báo theo rule DA_XU_LY thiếu người xử lý (từ V6 chỉ áp cho cảnh báo có rule)', 3819,
+    "INSERT INTO NhatKiCanhBao (ma_thiet_bi, ma_rule, thoi_gian_phat, trang_thai_xu_ly, thoi_gian_xu_ly, ma_canh_bao) VALUES (@tb_cb, 1, @t0, 'DA_XU_LY', @t0, 1)");
 CALL kt_chay('T12', 'RB11', 'Giao ca trước thời gian nhận ca', 3819,
     "UPDATE NhatKiChamCong SET thoi_gian_giao_ca = thoi_gian_nhan_ca - INTERVAL 1 MINUTE WHERE ma_nhat_ki_cham_cong = @cc1");
 CALL kt_chay('T13', 'RB26', 'Tự gửi tin nhắn cho chính mình', 3819,
@@ -186,7 +186,7 @@ CALL kt_chay('T18', 'RB12', 'Trùng feed key', 1062,
     "INSERT INTO ThietBiIot (ma_phan_loai, feed_key, ma_phong_kho) VALUES (1, 'kt-cam-bien', @phong1)");
 CALL kt_chay('T19', 'RB10', 'Mở ca thứ hai khi đang có ca mở', 1062,
     "INSERT INTO NhatKiChamCong (ma_nguoi_dung) VALUES (@nv1)");
-CALL kt_chay('T20', 'RB21', 'Cảnh báo mở thứ hai cùng thiết bị và rule', 1062,
+CALL kt_chay('T20', 'RB21', 'Cảnh báo mở thứ hai cùng thiết bị, rule và loại', 1062,
     "INSERT INTO NhatKiCanhBao (ma_thiet_bi, ma_rule, ma_canh_bao) VALUES (@tb_cb, 1, 1)");
 CALL kt_chay('T21', 'RB22', 'Cảnh báo không có rule: DB cho phép, backend chống trùng', 0,
     "INSERT INTO NhatKiCanhBao (ma_thiet_bi, ma_canh_bao) VALUES (@tb_cb, 3)");
@@ -306,6 +306,76 @@ CALL kt_chay('T66', 'RB29', 'INSERT IGNORE với bản ghi trùng không báo l�
     "INSERT IGNORE INTO BangGhiDuLieu (ma_thiet_bi, thoi_gian_ghi, gia_tri_thong_so) VALUES (@tb_cb, @t0, -19.6)");
 CALL kt_kiem_tra('T67', 'RB29', 'Sau INSERT IGNORE vẫn chỉ có 1 bản ghi',
     "(SELECT COUNT(*) FROM BangGhiDuLieu WHERE ma_thiet_bi = @tb_cb AND thoi_gian_ghi = @t0) = 1");
+
+-- =====================================================================
+-- 9. V8: rule, lịch trình tự động, cảnh báo đang mở theo loại
+-- =====================================================================
+CALL kt_chay('T68', 'V8', 'Rule có ngưỡng trên mà thiếu mã xử lý trên', 3819,
+    "INSERT INTO RuleEngine (ma_phan_loai_thiet_bi, gioi_han_tren) VALUES (1, 8)");
+CALL kt_chay('T69', 'V8', 'Rule có mã xử lý dưới mà thiếu ngưỡng dưới', 3819,
+    "INSERT INTO RuleEngine (ma_phan_loai_thiet_bi, gioi_han_tren, ma_xu_ly_tren, ma_xu_ly_duoi) VALUES (1, 8, 'CANH_BAO', 'CANH_BAO')");
+CALL kt_chay('T70', 'V8', 'Rule theo số đo thiếu loại cảm biến', 3819,
+    "INSERT INTO RuleEngine (gioi_han_tren, ma_xu_ly_tren) VALUES (8, 'CANH_BAO')");
+CALL kt_chay('T71', 'V8', 'Rule pin không được ghi loại cảm biến', 3819,
+    "INSERT INTO RuleEngine (nguon_du_lieu, ma_phan_loai_thiet_bi, gioi_han_duoi, ma_xu_ly_duoi) VALUES ('PIN', 1, 20, 'CANH_BAO')");
+CALL kt_chay('T72', 'V8', 'Rule pin không ghi loại cảm biến hợp lệ', 0,
+    "INSERT INTO RuleEngine (nguon_du_lieu, gioi_han_duoi, ma_xu_ly_duoi) VALUES ('PIN', 15, 'CANH_BAO')");
+CALL kt_chay('T73', 'V8', 'Lịch không có ngày nào trong tuần', 3819,
+    "INSERT INTO LichTrinhTuDong (thoi_gian_bat_dau, thoi_gian_ket_thuc, thoi_gian_trong_tuan, ma_xu_ly_bat_dau, ma_xu_ly_ket_thuc) VALUES ('07:00', '09:00', '', 'BAT_THIET_BI', 'KHOI_PHUC')");
+CALL kt_chay('T74', 'V8', 'Lịch chỉ chạy T2, T4, T6 hợp lệ', 0,
+    "INSERT INTO LichTrinhTuDong (thoi_gian_bat_dau, thoi_gian_ket_thuc, thoi_gian_trong_tuan, ma_xu_ly_bat_dau, ma_xu_ly_ket_thuc) VALUES ('07:00', '09:00', 'T2,T4,T6', 'BAT_THIET_BI', 'KHOI_PHUC')");
+CALL kt_chay('T75', 'V8', 'Lịch thiếu mã xử lý lúc kết thúc', 1364,
+    "INSERT INTO LichTrinhTuDong (thoi_gian_bat_dau, thoi_gian_ket_thuc, ma_xu_ly_bat_dau) VALUES ('07:00', '09:00', 'BAT_THIET_BI')");
+CALL kt_chay('T76', 'V8', 'Gắn rule nhiệt độ (1) cho cảm biến nhiệt độ', 0,
+    "INSERT INTO ThietLapRule (ma_thiet_bi, ma_rule) VALUES (@tb_cb, 1)");
+CALL kt_chay('T77', 'V8', 'Gắn rule độ ẩm (3) cho cảm biến nhiệt độ', 1644,
+    "INSERT INTO ThietLapRule (ma_thiet_bi, ma_rule) VALUES (@tb_cb, 3)");
+CALL kt_chay('T78', 'V8', 'Gắn rule mất kết nối cho thiết bị', 1644,
+    "INSERT INTO ThietLapRule (ma_thiet_bi, ma_rule) SELECT @tb_cb, ma_rule FROM RuleEngine WHERE nguon_du_lieu = 'MAT_KET_NOI' LIMIT 1");
+CALL kt_chay('T79', 'V8', 'Gắn rule pin (6) cho máy nén', 0,
+    "INSERT INTO ThietLapRule (ma_thiet_bi, ma_rule) VALUES (@tb_mn, 6)");
+CALL kt_chay('T80', 'V8', 'Gắn rule bật quạt (5) cho máy nén (mã xử lý do backend kiểm tra)', 0,
+    "INSERT INTO ThietLapRule (ma_thiet_bi, ma_rule) VALUES (@tb_mn, 5)");
+CALL kt_chay('T81', 'V8', 'Đổi dòng gắn rule nhiệt độ sang rule độ ẩm', 1644,
+    "UPDATE ThietLapRule SET ma_rule = 3 WHERE ma_thiet_bi = @tb_cb AND ma_rule = 1");
+CALL kt_chay('T82', 'V8', 'Gắn lịch cho cảm biến', 1644,
+    "INSERT INTO ThietLapLich (ma_thiet_bi, ma_lich_trinh) VALUES (@tb_cb, 1)");
+CALL kt_chay('T83', 'V8', 'Gắn lịch cho máy nén', 0,
+    "INSERT INTO ThietLapLich (ma_thiet_bi, ma_lich_trinh) VALUES (@tb_mn, 1)");
+CALL kt_chay('T84', 'V8', 'Đổi loại cảm biến của rule đang gắn cảm biến nhiệt độ', 1644,
+    "UPDATE RuleEngine SET ma_phan_loai_thiet_bi = 2 WHERE ma_rule = 1");
+CALL kt_chay('T85', 'V8', 'Đổi rule đang gắn thành rule mất kết nối', 1644,
+    "UPDATE RuleEngine SET nguon_du_lieu = 'MAT_KET_NOI', ma_phan_loai_thiet_bi = NULL WHERE ma_rule = 6");
+CALL kt_chay('T86', 'RB21', 'Cảnh báo dưới ngưỡng dưới cùng rule khi cảnh báo vượt trên còn mở', 0,
+    "INSERT INTO NhatKiCanhBao (ma_thiet_bi, ma_rule, thoi_gian_phat, gia_tri_canh_bao, nguong_canh_bao, ma_canh_bao) VALUES (@tb_cb, 1, @t0, -30, -25, 2)");
+CALL kt_chay('T87', 'RB21', 'Hai cảnh báo dưới ngưỡng dưới cùng rule cùng mở', 1062,
+    "INSERT INTO NhatKiCanhBao (ma_thiet_bi, ma_rule, thoi_gian_phat, gia_tri_canh_bao, nguong_canh_bao, ma_canh_bao) VALUES (@tb_cb, 1, @t0, -31, -25, 2)");
+CALL kt_kiem_tra('T88', 'V8', 'Rule mất kết nối: nguồn MAT_KET_NOI, ngưỡng trên 300 giây, mã CANH_BAO',
+    "(SELECT COUNT(*) FROM RuleEngine WHERE nguon_du_lieu = 'MAT_KET_NOI' AND gioi_han_tren = 300 AND ma_xu_ly_tren = 'CANH_BAO') = 1");
+CALL kt_kiem_tra('T89', 'V8', 'Lịch 1 (xả đá) 02:00–02:30, cả tuần, tắt rồi khôi phục',
+    "(SELECT thoi_gian_bat_dau = '02:00:00' AND thoi_gian_ket_thuc = '02:30:00' AND thoi_gian_trong_tuan = 'T2,T3,T4,T5,T6,T7,CN' AND ma_xu_ly_bat_dau = 'TAT_THIET_BI' AND ma_xu_ly_ket_thuc = 'KHOI_PHUC' FROM LichTrinhTuDong WHERE ma_lich_trinh = 1)");
+
+-- Rule mất kết nối (V5) lấy mã tự tăng nên không phải lúc nào cũng là 8: tìm theo nguồn dữ liệu
+CALL kt_kiem_tra('T90', 'V9', 'Rule 1–7, rule mất kết nối và lịch 1–2 là mẫu chuẩn',
+    "(SELECT COUNT(*) FROM RuleEngine WHERE (ma_rule BETWEEN 1 AND 7 OR nguon_du_lieu = 'MAT_KET_NOI') AND la_mau) = 8 AND (SELECT COUNT(*) FROM LichTrinhTuDong WHERE ma_lich_trinh IN (1, 2) AND la_mau) = 2");
+CALL kt_chay('T91', 'V9', 'Rule tạo mới mặc định không phải mẫu', 0,
+    "INSERT INTO RuleEngine (ma_phan_loai_thiet_bi, gioi_han_tren, ma_xu_ly_tren) VALUES (1, 9, 'CANH_BAO')");
+CALL kt_kiem_tra('T92', 'V9', 'Rule vừa tạo có la_mau = FALSE',
+    "(SELECT la_mau FROM RuleEngine ORDER BY ma_rule DESC LIMIT 1) = FALSE");
+
+-- V10: lịch ghi BO_QUA (kèm lý do) cho mốc không cần gửi lệnh
+CALL kt_chay('T93', 'V10', 'Lịch ghi BO_QUA có lý do', 0,
+    "INSERT INTO NhatKiThaoTac (ma_thiet_bi, ma_lich_trinh, thoi_gian_ghi, thong_so_moi, ma_thao_tac, ket_qua_thao_tac, ghi_chu) VALUES (@tb_mn, 1, @t0 + INTERVAL 10 SECOND, 'kt-bo-qua', 2, 'BO_QUA', 'Thiết bị đã ở trạng thái cần đặt')");
+CALL kt_chay('T94', 'V10', 'BO_QUA thiếu lý do bị từ chối', 3819,
+    "INSERT INTO NhatKiThaoTac (ma_thiet_bi, ma_lich_trinh, thoi_gian_ghi, thong_so_moi, ma_thao_tac, ket_qua_thao_tac) VALUES (@tb_mn, 1, @t0 + INTERVAL 11 SECOND, '0', 2, 'BO_QUA')");
+CALL kt_chay('T95', 'V10', 'Người dùng không được ghi BO_QUA', 3819,
+    "INSERT INTO NhatKiThaoTac (ma_thiet_bi, ma_nguoi_dung, thoi_gian_ghi, thong_so_moi, ma_thao_tac, ket_qua_thao_tac, ghi_chu) VALUES (@tb_mn, @nv1, @t0 + INTERVAL 12 SECOND, '0', 2, 'BO_QUA', 'x')");
+CALL kt_chay('T96', 'V10', 'Lệnh sau dòng BO_QUA', 0,
+    "INSERT INTO NhatKiThaoTac (ma_thiet_bi, ma_lich_trinh, thoi_gian_ghi, thong_so_moi, ma_thao_tac, ket_qua_thao_tac) VALUES (@tb_mn, 1, @t0 + INTERVAL 13 SECOND, '1', 1, 'THANH_CONG')");
+CALL kt_kiem_tra('T97', 'V10', 'Trigger V7 bỏ qua dòng BO_QUA khi điền thông số gốc',
+    "(SELECT thong_so_goc FROM NhatKiThaoTac WHERE ma_thiet_bi = @tb_mn ORDER BY ma_nhat_ki_thao_tac DESC LIMIT 1) <> 'kt-bo-qua'");
+CALL kt_chay('T98', 'V10', 'Sửa ghi chú nhật kí vẫn bị chặn', 1644,
+    "UPDATE NhatKiThaoTac SET ghi_chu = 'sửa' WHERE ma_thiet_bi = @tb_mn AND ket_qua_thao_tac = 'BO_QUA'");
 
 -- =====================================================================
 -- HOÀN TÁC DỮ LIỆU THỬ, DỌN DẸP VÀ XEM KẾT QUẢ

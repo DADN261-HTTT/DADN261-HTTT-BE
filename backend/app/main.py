@@ -12,31 +12,36 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import (
+    alerts,
+    attendance,
+    audit_logs,
     auth,
     device_control,
     device_management,
     devices,
     messages,
+    notifications,
     realtime,
+    rules,
+    schedules,
     storage_rooms,
     users,
     warehouses,
-    attendance,
-    audit_logs,
-    alerts,
-    notifications,
 )
 from app.configuration import config
 from app.database import get_session
 from app.device_monitor import device_monitor
 from app.iot_gateway import iot_gateway
+from app.schedule_engine import schedule_runner
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     await iot_gateway.start()  # bắt đầu nghe Adafruit IO khi backend khởi động
     device_monitor.start()
+    schedule_runner.start()  # nhiệm vụ 16: chạy lịch mỗi phút theo giờ Việt Nam, đọc bù mốc bị lỡ khi khởi động
     yield
+    schedule_runner.stop()
     device_monitor.stop()
     await iot_gateway.stop()  # dừng gọn khi tắt backend
 
@@ -64,6 +69,8 @@ app.include_router(attendance.router)
 app.include_router(alerts.router)
 app.include_router(audit_logs.router)
 app.include_router(notifications.router)
+app.include_router(rules.router)  # nhiệm vụ 11; import rules nạp luôn rule_engine (nghe telemetry.created)
+app.include_router(schedules.router)  # nhiệm vụ 16
 
 
 @app.get("/api/health", tags=["System"])

@@ -122,7 +122,7 @@ async def has_open_shift(session: AsyncSession, user_id: int) -> bool:
 
 async def can_control_devices(session: AsyncSession, user: dict) -> bool:
     """Người dùng chỉ điều khiển được khi đang trong ca"""
-    return  user["role"] == OWNER or await has_open_shift(session, user["user_id"])
+    return user["role"] == OWNER or await has_open_shift(session, user["user_id"])
 
 
 async def get_room_ids(session: AsyncSession, user: dict) -> list[int]:

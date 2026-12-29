@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import get_current_user,can_control_devices
+from app.auth import can_control_devices, get_current_user
 from app.command_service import CommandError, execute_command
 from app.database import get_session
 from app.devices import get_device
@@ -31,7 +31,7 @@ async def send_device_command(
 
     if not await can_control_devices(session, user):
         raise HTTPException(403, "Check in before controlling devices")
-    
+
     try:
         result = await execute_command(session, device_id, body.gia_tri, user_id=user["user_id"])
     except CommandError as exc:
