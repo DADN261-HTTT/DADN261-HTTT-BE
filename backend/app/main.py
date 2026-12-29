@@ -12,19 +12,20 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import (
+    alerts,
+    attendance,
+    audit_logs,
     auth,
     device_control,
     device_management,
     devices,
     messages,
+    notifications,
     realtime,
+    rules,
     storage_rooms,
     users,
     warehouses,
-    attendance,
-    audit_logs,
-    alerts,
-    notifications,
 )
 from app.configuration import config
 from app.database import get_session
@@ -64,6 +65,7 @@ app.include_router(attendance.router)
 app.include_router(alerts.router)
 app.include_router(audit_logs.router)
 app.include_router(notifications.router)
+app.include_router(rules.router)
 
 
 @app.get("/api/health", tags=["System"])

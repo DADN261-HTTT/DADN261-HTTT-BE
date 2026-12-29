@@ -1,8 +1,8 @@
 -- =====================================================================
--- KIỂM THỬ RÀNG BUỘC (CHECK, UNIQUE, KHÓA NGOẠI, TRIGGER) CỦA V1–V8
+-- KIỂM THỬ RÀNG BUỘC (CHECK, UNIQUE, KHÓA NGOẠI, TRIGGER) CỦA V1–V9
 --
 -- Chạy trên CSDL DADN261_test bằng tài khoản dadn_migration
--- (cần quyền tạo thủ tục và bảng tạm). CSDL phải đã migrate tới V8.
+-- (cần quyền tạo thủ tục và bảng tạm). CSDL phải đã migrate tới V9.
 --
 -- Cách hoạt động:
 --   - Hai thủ tục tạm kt_chay / kt_kiem_tra chạy từng câu lệnh, bắt lỗi và
@@ -354,6 +354,14 @@ CALL kt_kiem_tra('T88', 'V8', 'Rule mất kết nối: nguồn MAT_KET_NOI, ngư
     "(SELECT COUNT(*) FROM RuleEngine WHERE nguon_du_lieu = 'MAT_KET_NOI' AND gioi_han_tren = 300 AND ma_xu_ly_tren = 'CANH_BAO') = 1");
 CALL kt_kiem_tra('T89', 'V8', 'Lịch 1 (xả đá) 02:00–02:30, cả tuần, tắt rồi khôi phục',
     "(SELECT thoi_gian_bat_dau = '02:00:00' AND thoi_gian_ket_thuc = '02:30:00' AND thoi_gian_trong_tuan = 'T2,T3,T4,T5,T6,T7,CN' AND ma_xu_ly_bat_dau = 'TAT_THIET_BI' AND ma_xu_ly_ket_thuc = 'KHOI_PHUC' FROM LichTrinhTuDong WHERE ma_lich_trinh = 1)");
+
+-- Rule mất kết nối (V5) lấy mã tự tăng nên không phải lúc nào cũng là 8: tìm theo nguồn dữ liệu
+CALL kt_kiem_tra('T90', 'V9', 'Rule 1–7, rule mất kết nối và lịch 1–2 là mẫu chuẩn',
+    "(SELECT COUNT(*) FROM RuleEngine WHERE (ma_rule BETWEEN 1 AND 7 OR nguon_du_lieu = 'MAT_KET_NOI') AND la_mau) = 8 AND (SELECT COUNT(*) FROM LichTrinhTuDong WHERE ma_lich_trinh IN (1, 2) AND la_mau) = 2");
+CALL kt_chay('T91', 'V9', 'Rule tạo mới mặc định không phải mẫu', 0,
+    "INSERT INTO RuleEngine (ma_phan_loai_thiet_bi, gioi_han_tren, ma_xu_ly_tren) VALUES (1, 9, 'CANH_BAO')");
+CALL kt_kiem_tra('T92', 'V9', 'Rule vừa tạo có la_mau = FALSE',
+    "(SELECT la_mau FROM RuleEngine ORDER BY ma_rule DESC LIMIT 1) = FALSE");
 
 -- =====================================================================
 -- HOÀN TÁC DỮ LIỆU THỬ, DỌN DẸP VÀ XEM KẾT QUẢ

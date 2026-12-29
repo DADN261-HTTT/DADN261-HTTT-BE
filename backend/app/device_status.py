@@ -102,19 +102,18 @@ async def save_board_status(raw_value: Any, seen_at: datetime) -> int:
         raise ValueError(f"battery out of range: {battery}")
 
     async with SessionLocal() as session, session.begin():
-        device_ids = list(
+        old_battery = dict(
             (
                 await session.execute(
                     text("""
-                        SELECT ma_thiet_bi FROM ThietBiIot
+                        SELECT ma_thiet_bi, dung_luong_pin FROM ThietBiIot
                         WHERE dia_chi_mac = :mac AND trang_thai_hoat_dong <> 'NGUNG_SU_DUNG'
                     """),
                     {"mac": mac},
                 )
-            )
-            .scalars()
-            .all()
+            ).all()
         )
+        device_ids = list(old_battery)
         if device_ids:
             await session.execute(
                 text("UPDATE ThietBiIot SET dung_luong_pin = :battery WHERE ma_thiet_bi IN :ids").bindparams(
@@ -125,6 +124,18 @@ async def save_board_status(raw_value: Any, seen_at: datetime) -> int:
         events = await mark_devices_alive(session, device_ids, seen_at)
 
     await publish_events(events)
+    # Pin đổi: rule pin yếu (nhiệm vụ 11) so pin cũ với pin mới để chỉ cảnh báo khi vừa xuống dưới ngưỡng
+    for device_id, old in old_battery.items():
+        if old != battery:
+            await event_bus.publish(
+                "device.battery_changed",
+                {
+                    "ma_thiet_bi": device_id,
+                    "pin_cu": old,
+                    "pin_moi": battery,
+                    "thoi_gian_cap_nhat": seen_at.replace(tzinfo=UTC).isoformat(),
+                },
+            )
     return len(device_ids)
 
 
