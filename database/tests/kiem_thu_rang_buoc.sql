@@ -1,8 +1,8 @@
 -- =====================================================================
--- KIỂM THỬ RÀNG BUỘC (CHECK, UNIQUE, KHÓA NGOẠI, TRIGGER) CỦA V1–V9
+-- KIỂM THỬ RÀNG BUỘC (CHECK, UNIQUE, KHÓA NGOẠI, TRIGGER) CỦA V1–V10
 --
 -- Chạy trên CSDL DADN261_test bằng tài khoản dadn_migration
--- (cần quyền tạo thủ tục và bảng tạm). CSDL phải đã migrate tới V9.
+-- (cần quyền tạo thủ tục và bảng tạm). CSDL phải đã migrate tới V10.
 --
 -- Cách hoạt động:
 --   - Hai thủ tục tạm kt_chay / kt_kiem_tra chạy từng câu lệnh, bắt lỗi và
@@ -362,6 +362,20 @@ CALL kt_chay('T91', 'V9', 'Rule tạo mới mặc định không phải mẫu', 
     "INSERT INTO RuleEngine (ma_phan_loai_thiet_bi, gioi_han_tren, ma_xu_ly_tren) VALUES (1, 9, 'CANH_BAO')");
 CALL kt_kiem_tra('T92', 'V9', 'Rule vừa tạo có la_mau = FALSE',
     "(SELECT la_mau FROM RuleEngine ORDER BY ma_rule DESC LIMIT 1) = FALSE");
+
+-- V10: lịch ghi BO_QUA (kèm lý do) cho mốc không cần gửi lệnh
+CALL kt_chay('T93', 'V10', 'Lịch ghi BO_QUA có lý do', 0,
+    "INSERT INTO NhatKiThaoTac (ma_thiet_bi, ma_lich_trinh, thoi_gian_ghi, thong_so_moi, ma_thao_tac, ket_qua_thao_tac, ghi_chu) VALUES (@tb_mn, 1, @t0 + INTERVAL 10 SECOND, 'kt-bo-qua', 2, 'BO_QUA', 'Thiết bị đã ở trạng thái cần đặt')");
+CALL kt_chay('T94', 'V10', 'BO_QUA thiếu lý do bị từ chối', 3819,
+    "INSERT INTO NhatKiThaoTac (ma_thiet_bi, ma_lich_trinh, thoi_gian_ghi, thong_so_moi, ma_thao_tac, ket_qua_thao_tac) VALUES (@tb_mn, 1, @t0 + INTERVAL 11 SECOND, '0', 2, 'BO_QUA')");
+CALL kt_chay('T95', 'V10', 'Người dùng không được ghi BO_QUA', 3819,
+    "INSERT INTO NhatKiThaoTac (ma_thiet_bi, ma_nguoi_dung, thoi_gian_ghi, thong_so_moi, ma_thao_tac, ket_qua_thao_tac, ghi_chu) VALUES (@tb_mn, @nv1, @t0 + INTERVAL 12 SECOND, '0', 2, 'BO_QUA', 'x')");
+CALL kt_chay('T96', 'V10', 'Lệnh sau dòng BO_QUA', 0,
+    "INSERT INTO NhatKiThaoTac (ma_thiet_bi, ma_lich_trinh, thoi_gian_ghi, thong_so_moi, ma_thao_tac, ket_qua_thao_tac) VALUES (@tb_mn, 1, @t0 + INTERVAL 13 SECOND, '1', 1, 'THANH_CONG')");
+CALL kt_kiem_tra('T97', 'V10', 'Trigger V7 bỏ qua dòng BO_QUA khi điền thông số gốc',
+    "(SELECT thong_so_goc FROM NhatKiThaoTac WHERE ma_thiet_bi = @tb_mn ORDER BY ma_nhat_ki_thao_tac DESC LIMIT 1) <> 'kt-bo-qua'");
+CALL kt_chay('T98', 'V10', 'Sửa ghi chú nhật kí vẫn bị chặn', 1644,
+    "UPDATE NhatKiThaoTac SET ghi_chu = 'sửa' WHERE ma_thiet_bi = @tb_mn AND ket_qua_thao_tac = 'BO_QUA'");
 
 -- =====================================================================
 -- HOÀN TÁC DỮ LIỆU THỬ, DỌN DẸP VÀ XEM KẾT QUẢ

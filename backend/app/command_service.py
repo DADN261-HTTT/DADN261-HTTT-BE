@@ -33,8 +33,12 @@ async def execute_command(
     user_id: int | None = None,
     schedule_id: int | None = None,
     rule_id: int | None = None,
+    original_value: str | None = None,
 ) -> str:
-    """Gửi lệnh 1 (bật) hoặc 0 (tắt). Trả THANH_CONG, hoặc ném CommandError."""
+    """Gửi lệnh 1 (bật) hoặc 0 (tắt). Trả THANH_CONG, hoặc ném CommandError.
+
+    original_value: giá trị điều khiển ngay trước lệnh (lịch trình truyền vào để KHOI_PHUC đặt lại đúng giá trị);
+    để None thì trigger V7 điền giá trị của lệnh thành công gần nhất."""
     if (user_id is not None) + (schedule_id is not None) + (rule_id is not None) != 1:
         raise ValueError("Exactly one of user_id, schedule_id, rule_id is required")
 
@@ -70,14 +74,14 @@ async def execute_command(
         error = None if result == "THANH_CONG" else CommandError(502, "Device reported a failure")
 
     # Từ đây lệnh đã được gửi tới bo mạch: luôn ghi nhật kí.
-    # thong_so_goc để NULL: trigger (V7) tự điền giá trị của lệnh thành công gần nhất
+    # thong_so_goc NULL: trigger (V7) tự điền giá trị của lệnh thành công gần nhất
     now = datetime.now(UTC).replace(tzinfo=None, microsecond=0)
     await session.execute(
         text("""
             INSERT INTO NhatKiThaoTac
                 (ma_thiet_bi, ma_nguoi_dung, ma_lich_trinh, ma_rule, thoi_gian_ghi,
-                 thong_so_moi, ma_thao_tac, ket_qua_thao_tac)
-            VALUES (:device_id, :user_id, :schedule_id, :rule_id, :now, :value, :action, :result)
+                 thong_so_goc, thong_so_moi, ma_thao_tac, ket_qua_thao_tac)
+            VALUES (:device_id, :user_id, :schedule_id, :rule_id, :now, :original, :value, :action, :result)
         """),
         {
             "device_id": device_id,
@@ -85,6 +89,7 @@ async def execute_command(
             "schedule_id": schedule_id,
             "rule_id": rule_id,
             "now": now,
+            "original": original_value,
             "value": str(value),
             "action": action,
             "result": result,
