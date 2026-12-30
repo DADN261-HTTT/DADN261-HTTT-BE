@@ -30,3 +30,6 @@ dist/
 Thumbs.db
 
 **/secrets.h
+
+# Bản sao lưu CSDL (có chuỗi băm mật khẩu)
+backup_*.sql

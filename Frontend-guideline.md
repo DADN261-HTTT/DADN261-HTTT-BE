@@ -1,6 +1,6 @@
-# Frontend ↔ Backend: thay đổi theo nhiệm vụ 6, 10, 14, 17, 18, 20, 22
+# Frontend ↔ Backend: thay đổi theo nhiệm vụ 6, 10, 11, 14, 16, 17, 18, 20, 22
 
-Tài liệu dành cho người làm frontend (repo `fresh-food-storage-frontend`). Nội dung: những gì backend mới có sau các nhiệm vụ 6, 6.1 (đăng nhập JWT), 10 (điều khiển thiết bị), 14, 14.1–14.3 (quản lý thiết bị, trạng thái), 17 (thông báo cảnh báo), 18 (xem, leo thang, xử lý cảnh báo, kênh thông báo theo người dùng), 20 (nhật kí), 22 (chấm công), và frontend cần sửa hoặc làm thêm. Các API đọc đã nối và quy ước thời gian: xem mục "Hướng dẫn cho frontend" trong `README.md`.
+Tài liệu dành cho người làm frontend (repo `fresh-food-storage-frontend`). Nội dung: những gì backend mới có sau các nhiệm vụ 6, 6.1 (đăng nhập JWT), 10 (điều khiển thiết bị), 14, 14.1–14.3 (quản lý thiết bị, trạng thái), 17 (thông báo cảnh báo), 18 (xem, leo thang, xử lý cảnh báo, kênh thông báo theo người dùng), 20 (nhật kí), 22 (chấm công), 11 (rule cảnh báo, rule engine), 16 (lịch tự động), và frontend cần sửa hoặc làm thêm. Các API đọc đã nối và quy ước thời gian: xem mục "Hướng dẫn cho frontend" trong `README.md`.
 
 **Việc cần làm, theo thứ tự ưu tiên:**
 
@@ -11,7 +11,9 @@ Tài liệu dành cho người làm frontend (repo `fresh-food-storage-frontend`
 5. Cảnh báo (mục 7): đổi đường gọi cũ `/storage-rooms/{room_id}/alerts` (đang trả 404 hàng loạt) sang `GET /api/alerts`; hiện thông báo tức thời từ WebSocket; nút leo thang, xử lý.
 6. Cập nhật trạng thái thiết bị và danh sách thiết bị theo sự kiện WebSocket, thay cho việc hỏi lại mỗi 5 giây (mục 3, 4).
 7. Màn hình quản lý thiết bị cho chủ doanh nghiệp (mục 8).
-8. Màn hình nhật kí: thao tác, cảnh báo, chấm công (mục 9).
+8. Màn hình nhật kí: thao tác, cảnh báo, chấm công (mục 9); thêm kết quả "Bỏ qua" và cột ghi chú của lịch tự động.
+9. **Mới:** trang Rule cảnh báo (mục 10) và trang Lịch tự động (mục 11) cho quản lý kho, chủ doanh nghiệp; nhân viên chỉ xem.
+10. **Sửa:** chi tiết thiết bị hiện rule, lịch đang áp dụng; `thiet_lap_rule` đổi trường (mục 12). Cảnh báo có thêm `nguong_canh_bao` và có thật cảnh báo loại 1, 2, 5 (mục 7).
 
 ---
 
@@ -29,10 +31,12 @@ Tài liệu dành cho người làm frontend (repo `fresh-food-storage-frontend`
 
    ```json
    {"access_token": "eyJhbGciOi...", "token_type": "bearer", "expires_in": 28800,
-    "ma_nguoi_dung": 1, "ma_vai_tro": 1,
-    "ds_quyen": ["room:read", "device:control", "message:send", "alert:manage", "rule:manage",
-                 "schedule:manage", "user:manage", "warehouse:manage", "device:manage"]}
+    "user_id": 1, "role_id": 1,
+    "permissions": ["room:read", "device:control", "message:send", "alert:manage", "rule:manage",
+                    "schedule:manage", "user:manage", "warehouse:manage", "device:manage"]}
    ```
+
+   Lưu ý: phản hồi đăng nhập dùng tên trường tiếng Anh (`user_id`, `role_id`, `permissions`), còn `GET /api/users/me` dùng `ma_nguoi_dung`, `ma_vai_tro`, `ds_quyen`. Nên lấy thông tin người dùng từ `/users/me` để chỉ phụ thuộc một dạng.
 
 2. Lưu `access_token` (ví dụ `localStorage`, để tải lại trang không phải đăng nhập lại). Token sống `expires_in` giây (mặc định 8 giờ). Chưa có refresh token: hết hạn thì đăng nhập lại.
 3. Gọi `GET /api/users/me` để lấy thông tin hiển thị:
@@ -89,7 +93,7 @@ Dùng `ma_vai_tro` hoặc `ds_quyen` để ẩn/hiện mục menu (xem bản thi
 | Quyền | Vai trò có | Chức năng |
 |---|---|---|
 | `room:read`, `device:control`, `message:send`, `alert:manage` | Cả ba | Phòng, dashboard, điều khiển, tin nhắn, xử lý cảnh báo |
-| `rule:manage`, `schedule:manage` | Quản lý kho, chủ doanh nghiệp | Rule, lịch tự động (API đang làm) |
+| `rule:manage`, `schedule:manage` | Quản lý kho, chủ doanh nghiệp | Tạo, sửa, xóa, gắn rule (mục 10) và lịch tự động (mục 11). Nhân viên vẫn **xem** được hai trang này |
 | `user:manage`, `warehouse:manage`, `device:manage` | Chủ doanh nghiệp | Người dùng, cấu trúc kho, thiết bị |
 
 ### Cấu hình (`.env.local`)
@@ -126,7 +130,7 @@ Có hai kênh, cùng cách xác thực và cùng dạng tin:
 | `device.deactivated` | Thiết bị bị ngừng sử dụng | Như `device.created`, `trang_thai_hoat_dong = "NGUNG_SU_DUNG"` | Tải lại danh sách thiết bị; bỏ biểu đồ của thiết bị đó |
 | `device.activated` | Thiết bị được dùng lại | Như `device.created`, `trang_thai_hoat_dong = "MAT_KET_NOI"` | Tải lại danh sách thiết bị |
 | `device.state_changed` | Giá trị điều khiển hiện tại của quạt, máy nén đổi (theo phản hồi của bo mạch) | `ma_thiet_bi`, `ma_phong_kho`, `gia_tri_dieu_khien` (`1`, `0`), `thoi_gian_cap_nhat` | Đổi nút gạt của thiết bị đó (mục 6) |
-| `device.command_executed` | Có người (sau này cả lịch, rule) gửi lệnh tới thiết bị trong phòng | `ma_thiet_bi`, `ma_phong_kho`, `gia_tri`, `ket_qua`, `ma_nguoi_dung`, `ma_lich_trinh`, `ma_rule` | Không bắt buộc: hiện dòng "Quạt A1 vừa được bật" cho người khác đang xem |
+| `device.command_executed` | Người dùng, rule hoặc lịch tự động gửi lệnh tới thiết bị trong phòng (đúng một trong ba mã khác `null`) | `ma_thiet_bi`, `ma_phong_kho`, `gia_tri`, `ket_qua`, `ma_nguoi_dung`, `ma_lich_trinh`, `ma_rule` | Không bắt buộc: hiện dòng "Quạt A1 vừa được bật theo rule" / "… theo lịch" để người xem biết vì sao nút gạt tự đổi |
 | `alert.created` | Có cảnh báo mới trong phòng | Cảnh báo (mục 7) | Hiện thông báo, tăng số cảnh báo |
 | `alert.escalated` | Cảnh báo được leo thang (bằng tay hoặc tự động sau 15 phút) | Cảnh báo, thêm `tu_dong` | Đổi nhãn trạng thái; quản lý, chủ doanh nghiệp: hiện thông báo nổi bật |
 | `alert.resolved` | Cảnh báo được xử lý, hoặc hệ thống tự đóng (thiết bị kết nối lại) | Cảnh báo, thêm `tu_dong` | Bỏ thông báo, giảm số cảnh báo |
@@ -294,8 +298,13 @@ Chi tiết thiết bị (`GET /api/devices/{device_id}`) đã có đủ trườn
  "vi_tri_trong_phong": "Nắp thùng", "trang_thai_hoat_dong": "HOAT_DONG", "dung_luong_pin": 100,
  "thoi_gian_hoat_dong_lan_cuoi": "2026-12-26T05:00:00+00:00", "ma_phong_kho": 1, "ten_phong_kho": "Phòng cấp đông A1",
  "ten_phan_loai": "Quạt thông gió", "don_vi_do": null, "gia_tri_dieu_khien": 1,
- "thiet_lap_rule": [], "ban_ghi_moi_nhat": {"thoi_gian_ghi": "2026-12-26T04:58:12+00:00", "gia_tri_thong_so": 1}}
+ "thiet_lap_rule": [{"ma_rule": 5, "ten_rule": "Bật quạt khi quá nóng", "nguon_du_lieu": "SO_DO",
+                     "ma_phan_loai_thiet_bi": 1, "gioi_han_tren": 6.0, "ma_xu_ly_tren": "BAT_THIET_BI",
+                     "gioi_han_duoi": null, "ma_xu_ly_duoi": null}],
+ "ban_ghi_moi_nhat": {"thoi_gian_ghi": "2026-12-26T04:58:12+00:00", "gia_tri_thong_so": 1}}
 ```
+
+`thiet_lap_rule` **không còn** trường `ma_xu_ly`: mỗi ngưỡng có mã xử lý riêng (`ma_xu_ly_tren`, `ma_xu_ly_duoi`), kèm `nguon_du_lieu` (`SO_DO` số đo, `PIN` dung lượng pin). Hiển thị đầy đủ hơn và lịch đang áp dụng: mục 12.
 
 `gia_tri_dieu_khien` là giá trị bo mạch **xác nhận** gần nhất của quạt, máy nén (số): `1` đang bật, `0` đang tắt, `null` chưa biết (bo mạch chưa phản hồi lần nào). Cảm biến luôn `null`.
 
@@ -358,7 +367,7 @@ POST /api/devices/{device_id}/commands
 {"gia_tri": 1}        // 1 = bật, 0 = tắt
 ```
 
-Backend gửi lệnh tới bo mạch và **giữ yêu cầu cho tới khi bo mạch xác nhận** (thường dưới 2 giây, tối đa 5 giây). Đặt thời gian chờ của `fetch` lớn hơn 5 giây, ví dụ 10 giây, và hiện trạng thái "Đang gửi lệnh…".
+Backend gửi lệnh tới bo mạch và **giữ yêu cầu cho tới khi bo mạch xác nhận** (thường dưới 2 giây, tối đa `COMMAND_TIMEOUT_SECONDS` của backend, mặc định hiện tại 30 giây). Đặt thời gian chờ của `fetch` lớn hơn giá trị này, ví dụ 35 giây, và hiện trạng thái "Đang gửi lệnh…".
 
 Thành công:
 
@@ -380,7 +389,8 @@ Thành công:
 
 - Chỉ lệnh thật sự gửi tới bo mạch mới được ghi vào nhật kí thao tác (200, 502, 504). Lệnh bị chặn (403, 404, 409, 422, 503) không được ghi.
 - 504 không có nghĩa là thiết bị chưa đổi: bo mạch có thể đã làm nhưng phản hồi bị trễ. Backend tạo cảnh báo "Không phản hồi lệnh" (mục 7); nếu sau đó bo mạch phản hồi, `device.state_changed` cập nhật nút gạt và `alert.resolved` đóng cảnh báo.
-- **Nguồn đúng của nút gạt là `gia_tri_dieu_khien` và sự kiện `device.state_changed`**, không phải lần bấm của người dùng. Trạng thái có thể đổi do người khác, do bo mạch khởi động lại hoặc do nút bấm tại chỗ.
+- **Nguồn đúng của nút gạt là `gia_tri_dieu_khien` và sự kiện `device.state_changed`**, không phải lần bấm của người dùng. Trạng thái có thể đổi do người khác, do rule, do lịch tự động, do bo mạch khởi động lại hoặc do nút bấm tại chỗ.
+- Người dùng tắt quạt mà rule vẫn thấy nhiệt độ vượt ngưỡng thì rule bật lại ở lần đo sau; lịch tự động thì không ép lại giữa khung giờ. Nên hiện dòng nhắc "Thiết bị đang gắn rule/lịch tự động" cạnh nút gạt (lấy từ mục 12).
 
 ---
 
@@ -394,20 +404,23 @@ REST và mọi sự kiện `alert.*` dùng cùng một dạng:
 {"ma_nhat_ki_canh_bao": 5, "ma_canh_bao": 1, "ten_phan_loai_canh_bao": "Vượt ngưỡng trên",
  "noi_dung": "Độ ẩm A1 đo được 97%, cao hơn ngưỡng trên 95%",
  "ma_thiet_bi": 2, "ten_thiet_bi": "Độ ẩm A1", "ma_phong_kho": 1, "ten_phong_kho": "Phòng cấp đông A1",
- "ma_rule": 3, "ten_rule": "Độ ẩm bảo quản", "gia_tri_canh_bao": 97.0, "don_vi_do": "%",
+ "ma_rule": 3, "ten_rule": "Độ ẩm bảo quản", "gia_tri_canh_bao": 97.0, "nguong_canh_bao": 95.0, "don_vi_do": "%",
  "thoi_gian_phat": "2026-12-28T11:57:27+00:00", "trang_thai_xu_ly": "CHUA_XU_LY",
  "ma_nguoi_xu_ly": null, "ten_nguoi_xu_ly": null, "thoi_gian_xu_ly": null, "ghi_chu_xu_ly": null}
 ```
 
 - `noi_dung` là câu hoàn chỉnh, hiện thẳng lên giao diện; thời gian trong câu đã là giờ Việt Nam, các trường thời gian khác vẫn là UTC.
+- `nguong_canh_bao`: ngưỡng của rule **tại lúc phát** cảnh báo (rule sửa sau đó không đổi giá trị này); `null` với cảnh báo loại 3, 4. Gợi ý hiển thị "97 % (ngưỡng 95 %)".
 - Sự kiện `alert.escalated`, `alert.resolved` có thêm `tu_dong`: `true` khi hệ thống tự làm (tự leo thang, thiết bị kết nối lại), `false` khi có người bấm.
 
 | `ma_canh_bao` | Loại | Hiện có |
 |---|---|---|
-| 1, 2 | Vượt ngưỡng trên, dưới ngưỡng dưới | Khi có rule engine (nhiệm vụ 11); dữ liệu mẫu có sẵn vài cảnh báo |
+| 1, 2 | Vượt ngưỡng trên, dưới ngưỡng dưới | **Có** (rule engine, nhiệm vụ 11): tạo khi số đo **vừa** vượt qua ngưỡng, không lặp ở mỗi điểm đo. Không tự đóng: người dùng xử lý |
 | 3 | Mất kết nối | **Có** (tự đóng khi thiết bị gửi lại) |
 | 4 | Không phản hồi lệnh | **Có** (tự đóng khi bo mạch phản hồi lại) |
-| 5 | Pin yếu | Khi có rule engine |
+| 5 | Pin yếu | **Có** (rule nguồn `PIN`): tạo khi pin vừa xuống dưới ngưỡng |
+
+Một rule có thể cùng lúc mở một cảnh báo loại 1 và một cảnh báo loại 2 trên cùng thiết bị; mỗi loại tối đa một cảnh báo đang mở.
 
 | `trang_thai_xu_ly` | Hiển thị gợi ý |
 |---|---|
@@ -544,24 +557,221 @@ Ba loại nhật kí, mỗi loại một API, cùng kiểu trả `{"items", "tot
 | Cảnh báo | `GET /api/alerts` (mục 7) | Cảnh báo của các phòng trong phạm vi |
 | Chấm công | `GET /api/attendance` (mục 5) | Nhân viên: ca của mình; quản lý, chủ doanh nghiệp: thêm cấp dưới |
 
-Bộ lọc của nhật kí thao tác: `ma_phong_kho`, `ma_thiet_bi`, `ma_nguoi_dung` (người thực hiện: chính mình hoặc cấp dưới, UC07), `tac_nhan` (`NGUOI_DUNG`, `LICH_TRINH`, `RULE`), `ma_thao_tac` (1 Bật, 2 Tắt, 3 Đặt giá trị), `ket_qua` (`THANH_CONG`, `THAT_BAI`, `HET_THOI_GIAN`).
+Bộ lọc của nhật kí thao tác: `ma_phong_kho`, `ma_thiet_bi`, `ma_nguoi_dung` (người thực hiện: chính mình hoặc cấp dưới, UC07), `tac_nhan` (`NGUOI_DUNG`, `LICH_TRINH`, `RULE`), `ma_thao_tac` (1 Bật, 2 Tắt, 3 Đặt giá trị), `ket_qua` (`THANH_CONG`, `THAT_BAI`, `HET_THOI_GIAN`, `BO_QUA`).
 
 ```json
 {"ma_nhat_ki_thao_tac": 5, "thoi_gian_ghi": "2026-12-28T10:27:27+00:00",
  "ma_thiet_bi": 6, "ten_thiet_bi": "Quạt A2", "ma_phong_kho": 2, "ten_phong_kho": "Phòng mát A2",
  "tac_nhan": "NGUOI_DUNG", "ten_tac_nhan": "Hoàng Văn Em", "ma_nguoi_dung": 5, "ma_lich_trinh": null, "ma_rule": null,
- "ma_thao_tac": 2, "ten_thao_tac": "Tắt", "thong_so_goc": "1", "thong_so_moi": "0", "ket_qua_thao_tac": "THANH_CONG"}
+ "ma_thao_tac": 2, "ten_thao_tac": "Tắt", "thong_so_goc": "1", "thong_so_moi": "0", "ket_qua_thao_tac": "THANH_CONG",
+ "ghi_chu": null}
 ```
 
-- Gợi ý cột: Thời gian (giờ Việt Nam), Thiết bị, Phòng, Người/lịch/rule (`ten_tac_nhan` kèm biểu tượng theo `tac_nhan`), Thao tác, "`thong_so_goc` → `thong_so_moi`", Kết quả (xanh/đỏ/cam).
+Dòng `BO_QUA` (chỉ của lịch tự động): lịch đến mốc nhưng không cần gửi lệnh. `ghi_chu` cho biết lý do, ví dụ:
+
+```json
+{"tac_nhan": "LICH_TRINH", "ten_tac_nhan": "Xả đá hằng ngày", "ma_lich_trinh": 1,
+ "ma_thao_tac": 2, "ten_thao_tac": "Tắt", "thong_so_goc": "0", "thong_so_moi": "0",
+ "ket_qua_thao_tac": "BO_QUA", "ghi_chu": "Thiết bị đã ở trạng thái cần đặt"}
+```
+
+- Gợi ý cột: Thời gian (giờ Việt Nam), Thiết bị, Phòng, Người/lịch/rule (`ten_tac_nhan` kèm biểu tượng theo `tac_nhan`), Thao tác, "`thong_so_goc` → `thong_so_moi`", Kết quả (xanh `THANH_CONG`, đỏ `THAT_BAI`, cam `HET_THOI_GIAN`, xám "Bỏ qua" `BO_QUA`), Ghi chú (`ghi_chu`, chỉ có ở dòng `BO_QUA`).
 - Ô chọn người: lấy từ `GET /api/users` (quản lý, chủ doanh nghiệp); nhân viên chỉ có chính mình nên ẩn ô này.
 - Ô chọn phòng, thiết bị: từ `GET /api/storage-rooms`, `GET /api/storage-rooms/{id}/devices?include_inactive=true` (thiết bị đã ngừng vẫn có nhật kí).
 - Lỗi: 404 khi lọc theo phòng, thiết bị, người ngoài phạm vi; 400 `start must be before end`; 422 khi giá trị lọc sai (ví dụ `tac_nhan` lạ).
-- Lệnh bị chặn (chưa nhận ca, thiết bị mất kết nối...) **không** có trong nhật kí, vì chưa được gửi tới bo mạch.
+- Lệnh bị chặn (chưa nhận ca, thiết bị mất kết nối...) **không** có trong nhật kí, vì chưa được gửi tới bo mạch. Riêng lịch tự động ghi thêm dòng `BO_QUA` cho mốc không cần gửi lệnh.
 
 ---
 
-## 10. Kiểm tra sau khi sửa
+## 10. Trang Rule cảnh báo (nhiệm vụ 11)
+
+Rule là bộ ngưỡng gắn cho thiết bị: số đo (hoặc pin) vượt ngưỡng thì tạo cảnh báo và/hoặc bật, tắt quạt, máy nén **cùng phòng, gắn cùng rule**. Một rule dùng chung được cho nhiều thiết bị; sửa rule là đổi cho mọi thiết bị đang gắn.
+
+### Ai làm được gì
+
+| | Nhân viên vận hành | Quản lý kho | Chủ doanh nghiệp |
+|---|---|---|---|
+| Xem danh sách, chi tiết | Được | Được | Được |
+| Tạo, gắn, gỡ thiết bị | 403 | Thiết bị trong phòng mình phụ trách | Thiết bị trong kho mình sở hữu |
+| Sửa, xóa | 403 | Khi `duoc_sua === true` | Khi `duoc_sua === true` |
+
+Hiện nút theo `ds_quyen` có `rule:manage` và trường `duoc_sua` của từng rule.
+
+- **Mẫu chuẩn** (`la_mau: true`, rule 1–7): ai cũng thấy và gắn được cho thiết bị của mình, **không ai sửa, xóa được** (403). Muốn ngưỡng khác thì tạo rule mới.
+- Rule người dùng tạo chỉ hiện khi có ít nhất một thiết bị đang gắn thuộc phòng mình; `ds_thiet_bi` chỉ gồm thiết bị trong phạm vi.
+- `duoc_sua` là `false` khi rule đang gắn cả thiết bị ngoài phạm vi người xem (quản lý phòng khác dùng chung).
+
+### API
+
+| Thao tác | Gọi |
+|---|---|
+| Dữ liệu cho form | `GET /api/rule-types` |
+| Danh sách | `GET /api/rules?ma_phong_kho=&ma_thiet_bi=&nguon_du_lieu=&ma_phan_loai_thiet_bi=&la_mau=` (mọi tham số không bắt buộc) |
+| Chi tiết | `GET /api/rules/{id}` |
+| Tạo (kèm thiết bị) | `POST /api/rules` → 201 |
+| Sửa | `PUT /api/rules/{id}` |
+| Xóa | `DELETE /api/rules/{id}` → 204 |
+| Gắn thêm thiết bị | `POST /api/rules/{id}/devices` `{"ma_thiet_bi": 12}` → 201 |
+| Gỡ thiết bị | `DELETE /api/rules/{id}/devices/{device_id}` → `{"da_xoa_rule": false, "rule": {...}}` |
+
+`GET /api/rule-types`:
+
+```json
+{"nguon_du_lieu": [{"ma": "SO_DO", "mo_ta": "Số đo của cảm biến, ..."}, {"ma": "PIN", "mo_ta": "Dung lượng pin (%) ..."}],
+ "loai_cam_bien": [{"ma_phan_loai_thiet_bi": 1, "ten_phan_loai": "Cảm biến nhiệt độ", "don_vi_do": "°C"}, ...],
+ "ma_xu_ly": [{"ma_xu_ly": "CANH_BAO", "ten": "Cảnh báo", "canh_bao": true, "lenh": null, "nguon_du_lieu": ["SO_DO", "PIN"]},
+              {"ma_xu_ly": "BAT_THIET_BI", "ten": "Bật thiết bị điều khiển", "canh_bao": false, "lenh": 1, "nguon_du_lieu": ["SO_DO"]},
+              {"ma_xu_ly": "TAT_THIET_BI", ...}, {"ma_xu_ly": "CANH_BAO_VA_BAT", ...}, {"ma_xu_ly": "CANH_BAO_VA_TAT", ...}]}
+```
+
+Lọc ô chọn mã xử lý theo nguồn đang chọn (`nguon_du_lieu` của từng mã).
+
+Một rule:
+
+```json
+{"ma_rule": 9, "ten_rule": "Thử quạt A1", "thong_tin_mo_ta": null, "la_mau": false,
+ "nguon_du_lieu": "SO_DO", "ma_phan_loai_thiet_bi": 1, "ten_phan_loai": "Cảm biến nhiệt độ", "don_vi_do": "°C",
+ "gioi_han_tren": -25.0, "ma_xu_ly_tren": "CANH_BAO_VA_BAT", "gioi_han_duoi": -40.0, "ma_xu_ly_duoi": "CANH_BAO",
+ "co_lenh_dieu_khien": true, "duoc_sua": true,
+ "ds_thiet_bi": [{"ma_thiet_bi": 1, "ten_thiet_bi": "Nhiệt độ A1", "ma_phong_kho": 1, "ten_phong_kho": "Phòng cấp đông A1",
+                  "trang_thai_hoat_dong": "HOAT_DONG", "ten_phan_loai": "Cảm biến nhiệt độ", "la_cam_bien": true},
+                 {"ma_thiet_bi": 12, "ten_thiet_bi": "Quạt A1", ..., "la_cam_bien": false}]}
+```
+
+Gợi ý hiển thị: "Trên −25 °C: cảnh báo và bật quạt · Dưới −40 °C: cảnh báo"; nhãn "Mẫu chuẩn" khi `la_mau`; rule pin hiện đơn vị `%`.
+
+### Form tạo
+
+```json
+{"ten_rule": "Thử quạt A1", "nguon_du_lieu": "SO_DO", "ma_phan_loai_thiet_bi": 1,
+ "gioi_han_tren": -25, "ma_xu_ly_tren": "CANH_BAO_VA_BAT",
+ "gioi_han_duoi": -40, "ma_xu_ly_duoi": "CANH_BAO",
+ "ds_ma_thiet_bi": [1, 12]}
+```
+
+- Có **ít nhất một** ngưỡng; mỗi ngưỡng đi kèm mã xử lý của nó; ngưỡng dưới nhỏ hơn ngưỡng trên.
+- `SO_DO`: bắt buộc `ma_phan_loai_thiet_bi` (loại cảm biến). `PIN`: bỏ trống loại, **chỉ ngưỡng dưới**, từ 0 đến 100.
+- `ds_ma_thiet_bi` bắt buộc, không trùng. Cảm biến phải **cùng loại** với rule. Quạt, máy nén chỉ gắn được khi rule có mã gửi lệnh (`co_lenh_dieu_khien`), và chỉ được điều khiển khi rule cũng gắn một cảm biến cùng phòng.
+- Gợi ý ô chọn thiết bị: cảm biến lọc theo loại đã chọn; thiết bị điều khiển chỉ hiện khi mã xử lý có `lenh`.
+
+Phản hồi 201 là rule vừa tạo, thêm `canh_bao_cau_hinh` (danh sách câu nhắc, **không phải lỗi**), ví dụ "Quạt A2 đang có lịch tự động (...)" hoặc "Chưa có cảm biến cùng phòng gắn rule này: rule chưa điều khiển Quạt A1". Hiện các câu này sau khi lưu. `POST .../devices` cũng trả `canh_bao_cau_hinh`.
+
+### Form sửa
+
+`PUT /api/rules/{id}` nhận `ten_rule`, `thong_tin_mo_ta`, `gioi_han_tren`, `ma_xu_ly_tren`, `gioi_han_duoi`, `ma_xu_ly_duoi`; không gửi hoặc `null` là không đổi. Muốn **bỏ hẳn** một ngưỡng: gửi `"bo_nguong_tren": true` hoặc `"bo_nguong_duoi": true`. `nguon_du_lieu` và loại cảm biến không sửa được (tạo rule mới).
+
+### Lỗi
+
+| Mã | `detail` | Hiển thị gợi ý |
+|---|---|---|
+| 403 | `Only managers or owners can manage rules` | Ẩn nút với nhân viên |
+| 403 | `Template rules are read-only; create a new rule instead` | "Rule mẫu chỉ đọc, hãy tạo rule mới" |
+| 403 | `Rule is used by devices outside your scope; ...` | "Rule đang dùng chung với phòng khác, không sửa được" |
+| 404 | `Rule not found`, `Device not found`, `Device is not assigned to this rule` | Tải lại danh sách |
+| 409 | `Device ... is NGUNG_SU_DUNG` | "Thiết bị đã ngừng sử dụng" |
+| 409 | `Device already uses this rule` | "Thiết bị đã gắn rule này" |
+| 409 | `Remove control devices from this rule before removing its control actions` | Gỡ quạt, máy nén trước khi bỏ mã gửi lệnh |
+| 409 | `Rule has alerts or operation logs; remove its devices instead` | Rule đã có lịch sử: không xóa, chỉ gỡ thiết bị |
+| 422 | `Rule applies to ..., device ... is ...`, `Rule has no control action, ...`, thông báo tiếng Việt từ CSDL, lỗi theo trường | Đánh dấu ô lỗi |
+
+Gỡ thiết bị cuối cùng của rule người dùng tạo: rule tự xóa nếu chưa có lịch sử (`da_xoa_rule: true`), ngược lại rule bị ẩn (`rule: null`).
+
+---
+
+## 11. Trang Lịch tự động (nhiệm vụ 16)
+
+Lịch bật, tắt quạt, máy nén theo giờ: một thao tác lúc **bắt đầu**, một thao tác lúc **kết thúc** khung giờ, lặp theo ngày trong tuần. Phân quyền, mẫu chuẩn (lịch 1, 2), phạm vi và `duoc_sua` giống rule (mục 10), quyền `schedule:manage`.
+
+### API
+
+| Thao tác | Gọi |
+|---|---|
+| Dữ liệu cho form | `GET /api/schedule-types` |
+| Danh sách | `GET /api/schedules?ma_phong_kho=&ma_thiet_bi=&la_mau=` |
+| Chi tiết | `GET /api/schedules/{id}` |
+| Tạo (kèm thiết bị) | `POST /api/schedules` → 201 |
+| Sửa | `PUT /api/schedules/{id}` |
+| Xóa | `DELETE /api/schedules/{id}` → 204 |
+| Gắn thêm thiết bị | `POST /api/schedules/{id}/devices` `{"ma_thiet_bi": 12}` → 201 |
+| Gỡ thiết bị | `DELETE /api/schedules/{id}/devices/{device_id}` → `{"da_xoa_lich", "lich", "canh_bao_cau_hinh"}` |
+
+`GET /api/schedule-types`:
+
+```json
+{"mui_gio": "UTC+07:00", "ngay_trong_tuan": ["T2", "T3", "T4", "T5", "T6", "T7", "CN"],
+ "ma_xu_ly": [{"ma_xu_ly": "BAT_THIET_BI", "ten": "Bật thiết bị", "gia_tri": 1, "dung_luc_bat_dau": true, "dung_luc_ket_thuc": true},
+              {"ma_xu_ly": "TAT_THIET_BI", "ten": "Tắt thiết bị", "gia_tri": 0, "dung_luc_bat_dau": true, "dung_luc_ket_thuc": true},
+              {"ma_xu_ly": "KHOI_PHUC", "ten": "Khôi phục giá trị trước khi lịch bắt đầu", "gia_tri": null,
+               "dung_luc_bat_dau": false, "dung_luc_ket_thuc": true}]}
+```
+
+Một lịch:
+
+```json
+{"ma_lich_trinh": 2, "ten_lich_trinh": "Thông gió ban đêm", "thong_tin_mo_ta": "...", "la_mau": true,
+ "thoi_gian_bat_dau": "22:00", "thoi_gian_ket_thuc": "06:00", "qua_dem": true,
+ "thoi_gian_trong_tuan": ["T2", "T3", "T4", "T5", "T6", "T7", "CN"],
+ "ma_xu_ly_bat_dau": "BAT_THIET_BI", "ma_xu_ly_ket_thuc": "TAT_THIET_BI",
+ "dang_trong_khung_gio": false, "lan_bat_dau_tiep_theo": "2026-12-30T22:00:00+07:00", "duoc_sua": false,
+ "ds_thiet_bi": [{"ma_thiet_bi": 6, "ten_thiet_bi": "Quạt A2", "ma_phong_kho": 2, "ten_phong_kho": "Phòng mát A2",
+                  "trang_thai_hoat_dong": "HOAT_DONG", "ten_phan_loai": "Quạt thông gió", "gia_tri_dieu_khien": 1}]}
+```
+
+- **Giờ là giờ Việt Nam, dạng `HH:MM`**, không đổi múi giờ khi hiển thị (khác các trường thời gian UTC khác). Riêng `lan_bat_dau_tiep_theo` là thời điểm đầy đủ kèm `+07:00`.
+- `qua_dem: true` khi giờ kết thúc nhỏ hơn giờ bắt đầu: hiện "22:00 – 06:00 (hôm sau)". Ngày trong tuần tính theo **giờ bắt đầu**.
+- `dang_trong_khung_gio`: hiện nhãn "Đang chạy".
+
+### Form tạo, sửa
+
+```json
+{"ten_lich_trinh": "Thử quạt A1", "thoi_gian_bat_dau": "20:12", "thoi_gian_ket_thuc": "20:15",
+ "thoi_gian_trong_tuan": ["T3"], "ma_xu_ly_bat_dau": "BAT_THIET_BI", "ma_xu_ly_ket_thuc": "KHOI_PHUC",
+ "ds_ma_thiet_bi": [12]}
+```
+
+- Giờ `HH:MM`, không giây, không múi giờ; giờ kết thúc khác giờ bắt đầu. `thoi_gian_trong_tuan` bỏ trống là cả tuần; gửi danh sách thì ít nhất một ngày, không trùng.
+- `KHOI_PHUC` chỉ dùng cho mốc kết thúc; mã bắt đầu khác mã kết thúc.
+- Chỉ gắn **quạt, máy nén** (cảm biến: 422). Một thiết bị **không** được có hai lịch trùng khung giờ (409, kể cả lịch qua đêm); hai lịch liền nhau (05:00–06:00 và 06:00–07:00) được phép.
+- `PUT /api/schedules/{id}`: các trường như trên trừ `ds_ma_thiet_bi`; không gửi hoặc `null` là không đổi. Áp dụng từ phút kế tiếp cho mọi thiết bị đang gắn.
+- Phản hồi tạo, sửa, gắn có `canh_bao_cau_hinh`: thiết bị đang gắn rule điều khiển (rule và lịch có thể đặt trạng thái ngược nhau), hoặc lịch đang trong khung giờ (thao tác lúc bắt đầu chạy trong vòng một phút). Gỡ thiết bị giữa khung giờ cũng nhắc: thao tác lúc kết thúc sẽ không chạy cho thiết bị đó.
+
+Ô chọn thiết bị: lấy thiết bị điều khiển (`don_vi_do === null`) từ `GET /api/storage-rooms/{room_id}/devices`.
+
+### Lịch chạy thế nào (để giải thích trên giao diện)
+
+- Backend xét mỗi phút. Lệnh chỉ gửi khi giá trị hiện tại khác giá trị cần đặt; không cần gửi thì nhật kí có dòng `BO_QUA` kèm lý do (mục 9).
+- `KHOI_PHUC` đặt lại giá trị trước lúc bắt đầu, chỉ khi lệnh lúc bắt đầu thành công **và** chưa ai đổi giá trị giữa khung giờ.
+- Người dùng đổi tay giữa khung giờ thì lịch không ép lại.
+- Lệnh hết thời gian chờ không gửi lại; có cảnh báo "Không phản hồi lệnh".
+
+### Lỗi
+
+| Mã | `detail` | Hiển thị gợi ý |
+|---|---|---|
+| 403 | `Only managers or owners can manage schedules` | Ẩn nút với nhân viên |
+| 403 | `Template schedules are read-only; ...` / `Schedule is used by devices outside your scope; ...` | Như rule |
+| 404 | `Schedule not found`, `Device not found`, `Device is not assigned to this schedule` | Tải lại |
+| 409 | `Device N already has schedule M (...) in an overlapping time window` | "Thiết bị đã có lịch trùng khung giờ" |
+| 409 | `Device already uses this schedule`, `Device ... is NGUNG_SU_DUNG` | Như rule |
+| 409 | `Schedule has operation logs; remove its devices instead` | Lịch đã chạy: không xóa, chỉ gỡ thiết bị |
+| 422 | `Schedules only apply to control devices, ...`, lỗi theo trường (giờ, ngày, mã xử lý) | Đánh dấu ô lỗi |
+
+---
+
+## 12. Rule, lịch trên chi tiết thiết bị
+
+Thêm hai thẻ vào trang chi tiết thiết bị (mọi vai trò xem được):
+
+| Thẻ | Gọi | Hiển thị |
+|---|---|---|
+| Rule đang áp dụng | `GET /api/rules?ma_thiet_bi={id}` (hoặc `thiet_lap_rule` của `GET /api/devices/{id}`) | Tên, ngưỡng và mã xử lý từng phía; nhãn "Mẫu chuẩn" |
+| Lịch đang áp dụng | `GET /api/schedules?ma_thiet_bi={id}` (chỉ quạt, máy nén) | Khung giờ, ngày, thao tác bắt đầu/kết thúc, "Đang chạy" |
+
+Quản lý kho, chủ doanh nghiệp: thêm nút "Gắn rule", "Gắn lịch" (mở danh sách để chọn, gọi `POST .../devices`) và "Gỡ" trên từng dòng.
+
+---
+
+## 13. Kiểm tra sau khi sửa
 
 Chạy backend, đăng nhập `chu.an` (mật khẩu `Kho@12345`), mở dashboard phòng 1, và mở `/docs` ở tab khác (bấm **Authorize**, dán token lấy từ `POST /api/auth/login`):
 
@@ -580,7 +790,7 @@ Chạy backend, đăng nhập `chu.an` (mật khẩu `Kho@12345`), mở dashboar
 | 11 | Đăng nhập `nv.em`, giao ca (nhập mật khẩu) | Nút điều khiển bị khóa, có dòng "Nhận ca để điều khiển thiết bị". Nhận ca lại thì nút mở |
 | 11a | Nhận ca với mật khẩu sai | "Mật khẩu không đúng", **vẫn** đăng nhập |
 | 12 | `chu.an` bật Quạt A1, bo mạch (hoặc lệnh A6 trong `firmware/adafruit.http`) xác nhận | Vòng xoay rồi "Đã bật quạt"; nút gạt ở vị trí bật; tab thứ hai đang mở cùng phòng cũng đổi nút gạt |
-| 13 | Bật quạt mà bo mạch không phản hồi | Sau khoảng 5 giây: "Thiết bị không phản hồi", nút gạt **không** đổi; có thông báo cảnh báo "Không phản hồi lệnh" |
+| 13 | Bật quạt mà bo mạch không phản hồi | Sau thời gian chờ (`COMMAND_TIMEOUT_SECONDS`, mặc định 30 giây): "Thiết bị không phản hồi", nút gạt **không** đổi; có thông báo cảnh báo "Không phản hồi lệnh" |
 | 14 | Tắt bo mạch (hoặc ngừng gửi `trang-thai`) hơn 5 phút | Có thông báo "Mất kết nối"; gửi lại thì thông báo biến mất |
 | 15 | Console và log backend | Không còn lỗi 404 lặp lại của `/alerts`, không có 401 ngoài lúc token hết hạn |
 | 16 | Mở phòng 1 với `nv.em` | Khối cảnh báo hiện các cảnh báo chưa xử lý từ `GET /api/alerts`, kể cả cảnh báo có trước khi mở trang |
@@ -596,3 +806,9 @@ Chạy backend, đăng nhập `chu.an` (mật khẩu `Kho@12345`), mở dashboar
 | 26 | `chu.an` gửi tin cho `ql.dung`; `ql.dung` xác nhận | `ql.dung` thấy "Tin nhắn mới từ ..." mà không tải lại trang; tin trong hộp thư đã gửi của `chu.an` đổi "Đã xác nhận" |
 | 27 | Tắt rồi bật lại backend | Kênh thông báo tự mở lại; số cảnh báo, tin chưa đọc đúng |
 | 28 | Đăng xuất | Kênh thông báo đóng, không tự mở lại |
+| 29 | `ql.cuong` mở trang Rule | Thấy rule mẫu (không có nút Sửa, Xóa) và rule gắn thiết bị phòng 1, 2; `nv.em` thấy cùng danh sách nhưng không có nút nào |
+| 30 | `ql.cuong` tạo rule nhiệt độ cho Nhiệt độ A1 và Quạt A1 | 201; hiện các dòng `canh_bao_cau_hinh` nếu có |
+| 31 | Add Data vào `a1-nhiet-do` vượt ngưỡng trên của rule vừa tạo | Có thông báo cảnh báo loại 1 kèm ngưỡng; quạt tự bật, nút gạt đổi, nhật kí có dòng tác nhân "Rule" |
+| 32 | `ql.cuong` tạo lịch cho Quạt A2 05:00–07:00 | Báo "Thiết bị đã có lịch trùng khung giờ" (trùng lịch 2) |
+| 33 | Tạo lịch cho Quạt A1 bắt đầu sau 2 phút, kết thúc sau 5 phút | Quạt đổi đúng giờ; nhật kí có dòng tác nhân "Lịch" (hoặc "Bỏ qua" khi quạt đã ở đúng trạng thái) |
+| 34 | Xóa lịch vừa chạy | Báo "Lịch đã chạy, chỉ gỡ thiết bị được" |
